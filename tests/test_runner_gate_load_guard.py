@@ -57,6 +57,12 @@ def test_script_keeps_load_guard_enabled_by_default() -> None:
     assert 'LOAD_GUARD="${LOAD_GUARD:-1}"' in text
     assert 'MAX_LOAD1="${MAX_LOAD1:-4}"' in text
     assert 'LOADAVG_PATH="${LOADAVG_PATH:-/proc/loadavg}"' in text
+    assert 'RESOURCE_GUARD="${RESOURCE_GUARD:-1}"' in text
+    assert 'RESOURCE_CPU_QUOTA="${RESOURCE_CPU_QUOTA:-150%}"' in text
+    assert 'RESOURCE_MEMORY_MAX="${RESOURCE_MEMORY_MAX:-4G}"' in text
+    assert 'RESOURCE_MEMORY_SWAP_MAX="${RESOURCE_MEMORY_SWAP_MAX:-0}"' in text
+    assert 'RESOURCE_TASKS_MAX="${RESOURCE_TASKS_MAX:-256}"' in text
+    assert 'RESOURCE_RUNTIME_MAX_SEC="${RESOURCE_RUNTIME_MAX_SEC:-57600}"' in text
 
 
 def test_high_load_skips_run_without_touching_release(
@@ -82,7 +88,7 @@ def test_low_load_proceeds_past_guard(runner_root: Path, tmp_path: Path) -> None
     """load 正常：守卫放行，继续走前置校验。"""
     loadavg = _loadavg(tmp_path / "loadavg", "0.01")
 
-    result = _run(runner_root, loadavg)
+    result = _run(runner_root, loadavg, RESOURCE_GUARD="0", ALLOW_UNSCOPED_RUN="1")
     combined = result.stdout + result.stderr
 
     assert result.returncode != 0
@@ -95,7 +101,13 @@ def test_load_equal_to_threshold_is_allowed(runner_root: Path, tmp_path: Path) -
     """恰好等于阈值应当放行（边界取闭区间），避免阈值形同虚设。"""
     loadavg = _loadavg(tmp_path / "loadavg", "4.00")
 
-    result = _run(runner_root, loadavg, MAX_LOAD1="4")
+    result = _run(
+        runner_root,
+        loadavg,
+        MAX_LOAD1="4",
+        RESOURCE_GUARD="0",
+        ALLOW_UNSCOPED_RUN="1",
+    )
 
     assert "让位于业务" not in result.stdout
     assert "缺 release" in result.stdout + result.stderr
@@ -107,7 +119,25 @@ def test_guard_can_be_disabled_for_diagnostics(
     """LOAD_GUARD=0 仅供诊断；此时不检查 load。"""
     loadavg = _loadavg(tmp_path / "loadavg", "99.99")
 
-    result = _run(runner_root, loadavg, LOAD_GUARD="0")
+    result = _run(
+        runner_root,
+        loadavg,
+        LOAD_GUARD="0",
+        RESOURCE_GUARD="0",
+        ALLOW_UNSCOPED_RUN="1",
+    )
 
     assert "让位于业务" not in result.stdout
     assert "缺 release" in result.stdout + result.stderr
+
+
+def test_low_load_refuses_unscoped_run_when_systemd_run_missing(
+    runner_root: Path, tmp_path: Path
+) -> None:
+    """默认入口没有 cgroup 工具时必须 fail-closed。"""
+    loadavg = _loadavg(tmp_path / "loadavg", "0.01")
+
+    result = _run(runner_root, loadavg)
+
+    assert result.returncode == 125
+    assert "拒绝启动无界 gate" in result.stdout

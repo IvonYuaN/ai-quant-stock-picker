@@ -56,6 +56,18 @@ MAX_LOAD1="${MAX_LOAD1:-4}"                       # 1 分钟 load 上限
 LOAD_GUARD_WAIT_SEC="${LOAD_GUARD_WAIT_SEC:-300}" # 峰值宽限：先等再判，避免一次瞬时抖动白丢一周
 LOADAVG_PATH="${LOADAVG_PATH:-/proc/loadavg}"     # 可覆盖，便于测试
 
+# 直接 cron/手工入口也必须经过同一套 cgroup 资源封顶；否则绕过
+# run_control_experiments.py 仍可能把共享 runner 拖满。只允许显式诊断模式
+# 关闭，生产排期没有关闭开关。
+RESOURCE_GUARD="${RESOURCE_GUARD:-1}"
+RESOURCE_GUARDED_ENV="${AQSP_RESOURCE_GUARDED:-0}"
+RESOURCE_CPU_QUOTA="${RESOURCE_CPU_QUOTA:-150%}"
+RESOURCE_MEMORY_MAX="${RESOURCE_MEMORY_MAX:-4G}"
+RESOURCE_MEMORY_SWAP_MAX="${RESOURCE_MEMORY_SWAP_MAX:-0}"
+RESOURCE_TASKS_MAX="${RESOURCE_TASKS_MAX:-256}"
+RESOURCE_RUNTIME_MAX_SEC="${RESOURCE_RUNTIME_MAX_SEC:-57600}"
+ALLOW_UNSCOPED_RUN="${ALLOW_UNSCOPED_RUN:-0}"
+
 # 结果不主动回传：runner 落盘本地，由 prod 用 runner_fetch.sh 主动 pull
 # （runner 因此不需要任何连回生产的 SSH 权限）
 #
@@ -85,6 +97,31 @@ if [ "$LOAD_GUARD" = "1" ]; then
     log "load1=$load1 > $MAX_LOAD1，等待 30s 后重试"
     sleep 30
   done
+fi
+
+# 0.5) 资源封顶：systemd-run 重新进入本脚本一次，环境标记防止递归。
+#      systemd-run 不存在时 fail-closed，避免直接启动无界长任务。
+if [ "$RESOURCE_GUARDED_ENV" != "1" ]; then
+  if [ "$RESOURCE_GUARD" != "1" ]; then
+    if [ "$ALLOW_UNSCOPED_RUN" != "1" ]; then
+      log "RESOURCE_GUARD=0 仅允许显式诊断；请设置 ALLOW_UNSCOPED_RUN=1"
+      exit 125
+    fi
+    log "诊断模式：跳过 systemd cgroup 资源封顶"
+  else
+    command -v systemd-run >/dev/null 2>&1 || {
+      log "缺 systemd-run，拒绝启动无界 gate"
+      exit 125
+    }
+    exec systemd-run --quiet --wait --collect --scope \
+      -p "CPUQuota=${RESOURCE_CPU_QUOTA}" \
+      -p "MemoryMax=${RESOURCE_MEMORY_MAX}" \
+      -p "MemorySwapMax=${RESOURCE_MEMORY_SWAP_MAX}" \
+      -p "TasksMax=${RESOURCE_TASKS_MAX}" \
+      -p "RuntimeMaxSec=${RESOURCE_RUNTIME_MAX_SEC}" \
+      --setenv="AQSP_RESOURCE_GUARDED=1" \
+      bash "$0" "$@"
+  fi
 fi
 
 # 1) 前置校验：代码 / 数据 / venv
