@@ -27,6 +27,7 @@ def _run(runner_root: Path, loadavg: Path, **env_overrides: str):
         "RUNNER_ROOT": str(runner_root),
         "LOADAVG_PATH": str(loadavg),
         "LOAD_GUARD_WAIT_SEC": "0",
+        "AQSP_COMPUTE_NODE_ID": "aqsp-runner",
     }
     env.update(env_overrides)
     return subprocess.run(
@@ -141,3 +142,26 @@ def test_low_load_refuses_unscoped_run_when_systemd_run_missing(
 
     assert result.returncode == 125
     assert "拒绝启动无界 gate" in result.stdout
+
+
+def test_low_load_refuses_missing_compute_node_identity(
+    runner_root: Path, tmp_path: Path
+) -> None:
+    loadavg = _loadavg(tmp_path / "loadavg", "0.01")
+
+    result = _run(runner_root, loadavg, AQSP_COMPUTE_NODE_ID="")
+
+    assert result.returncode == 126
+    assert "节点身份拒绝" in result.stdout
+    assert "缺 release" not in result.stdout + result.stderr
+
+
+def test_low_load_refuses_production_compute_node_identity(
+    runner_root: Path, tmp_path: Path
+) -> None:
+    loadavg = _loadavg(tmp_path / "loadavg", "0.01")
+
+    result = _run(runner_root, loadavg, AQSP_COMPUTE_NODE_ID="aqsp-server")
+
+    assert result.returncode == 126
+    assert "节点身份拒绝" in result.stdout

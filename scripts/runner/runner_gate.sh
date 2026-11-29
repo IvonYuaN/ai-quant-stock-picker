@@ -55,6 +55,10 @@ LOAD_GUARD="${LOAD_GUARD:-1}"
 MAX_LOAD1="${MAX_LOAD1:-4}"                       # 1 分钟 load 上限
 LOAD_GUARD_WAIT_SEC="${LOAD_GUARD_WAIT_SEC:-300}" # 峰值宽限：先等再判，避免一次瞬时抖动白丢一周
 LOADAVG_PATH="${LOADAVG_PATH:-/proc/loadavg}"     # 可覆盖，便于测试
+# 运行节点身份必须由部署/cron 显式注入；主机名不可作为唯一依据（runner
+# 的实际 hostname 可能变化）。缺失、错误或指向生产机都 fail-closed。
+AQSP_COMPUTE_NODE_ID="${AQSP_COMPUTE_NODE_ID:-}"
+EXPECTED_COMPUTE_NODE_ID="aqsp-runner"
 
 # 直接 cron/手工入口也必须经过同一套 cgroup 资源封顶；否则绕过
 # run_control_experiments.py 仍可能把共享 runner 拖满。只允许显式诊断模式
@@ -97,6 +101,12 @@ if [ "$LOAD_GUARD" = "1" ]; then
     log "load1=$load1 > $MAX_LOAD1，等待 30s 后重试"
     sleep 30
   done
+fi
+
+# 0.25) 节点身份守卫：在 release、数据库和资源 scope 之前拒绝错误机器。
+if [ "$AQSP_COMPUTE_NODE_ID" != "$EXPECTED_COMPUTE_NODE_ID" ]; then
+  log "节点身份拒绝：AQSP_COMPUTE_NODE_ID=${AQSP_COMPUTE_NODE_ID:-<missing>}，期望=${EXPECTED_COMPUTE_NODE_ID}"
+  exit 126
 fi
 
 # 0.5) 资源封顶：systemd-run 重新进入本脚本一次，环境标记防止递归。
