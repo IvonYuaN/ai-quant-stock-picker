@@ -81,7 +81,8 @@ if [ "$RESOURCE_GUARDED_ENV" != "1" ]; then
       log "缺 systemd-run，拒绝启动无界 IC 诊断"
       exit 125
     }
-    exec systemd-run --quiet --wait --collect --scope \
+    # transient service 兼容 runner 主机的 systemd-run；--scope 不能与 --wait 共用。
+    exec systemd-run --quiet --wait --collect \
       -p "CPUQuota=${RESOURCE_CPU_QUOTA}" \
       -p "MemoryMax=${RESOURCE_MEMORY_MAX}" \
       -p "MemorySwapMax=${RESOURCE_MEMORY_SWAP_MAX}" \

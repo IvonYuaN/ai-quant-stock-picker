@@ -17,6 +17,7 @@ def test_ic_diagnosis_runner_has_fail_closed_resource_guard() -> None:
     assert '缺 systemd-run，拒绝启动无界 IC 诊断' in text
     assert 'ALLOW_UNSCOPED_RUN=1' in text
     assert '--setenv="AQSP_RESOURCE_GUARDED=1"' in text
+    assert "--wait --collect --scope" not in text
 
 
 def test_ic_diagnosis_runner_is_valid_shell() -> None:

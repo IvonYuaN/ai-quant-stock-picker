@@ -230,7 +230,7 @@ def test_build_scoped_command_contains_cgroup_limits(tmp_path: Path, monkeypatch
         memory_max="4G",
         tasks_max=256,
     )
-    assert command[:5] == ["systemd-run", "--quiet", "--wait", "--collect", "--scope"]
+    assert command[:4] == ["systemd-run", "--quiet", "--wait", "--collect"]
     assert "CPUQuota=150%" in command
     assert "MemoryMax=4G" in command
     assert "MemorySwapMax=0" in command
