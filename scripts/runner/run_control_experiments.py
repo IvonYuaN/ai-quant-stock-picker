@@ -18,6 +18,7 @@ Results land in ``<out>/<name>.gate.json`` and are compared with
 ``scripts/analysis/compare_gate_results.py``.
 
 Usage (running is opt-in; the bare command only prints the plan):
+    AQSP_COMPUTE_NODE_ID=aqsp-runner python scripts/runner/run_control_experiments.py --execute
     python scripts/runner/run_control_experiments.py
     python scripts/runner/run_control_experiments.py --execute
     python scripts/runner/run_control_experiments.py --execute --only net_fees
@@ -44,6 +45,7 @@ RESULT_NAME = "walkforward_gate.json"
 READY_NAME = "RESULT_READY"
 DEFAULT_HARD_TIMEOUT_SECONDS = 57_600
 DEFAULT_LOCK_PATH = "/tmp/aqsp-control-experiments.lock"
+COMPUTE_NODE_ENV = "AQSP_COMPUTE_NODE_ID"
 
 
 def _memory_gib(value: str) -> float:
@@ -94,6 +96,23 @@ def validate_compute_node(
     if runtime_max_seconds > int(limits["runtime_max_seconds"]):
         raise ValueError(f"runtime exceeds registered limit for {node_id}")
     return node
+
+
+def validate_execution_identity(node_id: str, *, environ: dict[str, str] | None = None) -> None:
+    """Refuse to run when the process host has not declared its compute node.
+
+    Registry validation alone is insufficient: a command launched on the online
+    service can pass ``--node-id aqsp-runner`` while still executing locally.
+    The runner service/cron must declare its identity explicitly; absence or a
+    mismatch is fail-closed before any long-running subprocess is started.
+    """
+    env = os.environ if environ is None else environ
+    actual = env.get(COMPUTE_NODE_ENV, "").strip()
+    if actual != node_id:
+        raise ValueError(
+            f"execution host identity mismatch: {COMPUTE_NODE_ENV}={actual or '<missing>'}; "
+            f"expected {node_id}"
+        )
 
 
 @dataclass(frozen=True)
@@ -206,7 +225,6 @@ def build_scoped_command(
         "--quiet",
         "--wait",
         "--collect",
-        "--scope",
         "-p",
         f"CPUQuota={cpu_quota_percent}%",
         "-p",
@@ -408,6 +426,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
+        validate_execution_identity(args.node_id)
         validate_compute_node(
             args.node_id,
             registry_path=args.node_registry,

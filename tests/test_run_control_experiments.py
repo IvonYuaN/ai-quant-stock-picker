@@ -268,6 +268,7 @@ def test_run_one_hard_timeout_is_fail_closed(tmp_path: Path) -> None:
 
 
 def test_main_execute_stops_after_first_failure(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv(rce.COMPUTE_NODE_ENV, "aqsp-runner")
     out_root = tmp_path / "199_control"
     _fake_gate(tmp_path, "exit 0\n")
     calls: list[str] = []
@@ -282,7 +283,8 @@ def test_main_execute_stops_after_first_failure(tmp_path: Path, monkeypatch) -> 
     assert len(calls) == 1  # did not start a second 11.5h gate
 
 
-def test_main_execute_requires_gate_script(tmp_path: Path) -> None:
+def test_main_execute_requires_gate_script(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv(rce.COMPUTE_NODE_ENV, "aqsp-runner")
     rc = rce.main(
         ["--execute", "--runner-root", str(tmp_path), "--out", str(tmp_path / "o")]
     )
@@ -322,6 +324,24 @@ def test_validate_compute_node_rejects_limits_above_registry() -> None:
         )
 
 
+def test_validate_execution_identity_rejects_missing_declaration() -> None:
+    with pytest.raises(ValueError, match="execution host identity mismatch"):
+        rce.validate_execution_identity("aqsp-runner", environ={})
+
+
+def test_validate_execution_identity_rejects_online_service_declaration() -> None:
+    with pytest.raises(ValueError, match="expected aqsp-runner"):
+        rce.validate_execution_identity(
+            "aqsp-runner", environ={rce.COMPUTE_NODE_ENV: "aqsp-server"}
+        )
+
+
+def test_validate_execution_identity_accepts_declared_runner() -> None:
+    rce.validate_execution_identity(
+        "aqsp-runner", environ={rce.COMPUTE_NODE_ENV: "aqsp-runner"}
+    )
+
+
 # --------------------------------------------------------------------------
 # 旧 release 守卫：OUT 不可覆盖时必须在开跑前拒绝，而不是白跑 11.5h
 # --------------------------------------------------------------------------
@@ -359,6 +379,7 @@ def test_supports_out_override_missing_file(tmp_path: Path) -> None:
 def test_main_execute_refuses_old_release_before_running(
     tmp_path: Path, monkeypatch
 ) -> None:
+    monkeypatch.setenv(rce.COMPUTE_NODE_ENV, "aqsp-runner")
     """旧 release 上必须开跑前就返回 1，且一次 gate 都不启动。"""
     script = _fake_gate(tmp_path, "exit 0\n", out_override=False)
     script.write_text(
