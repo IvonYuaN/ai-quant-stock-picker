@@ -34,6 +34,18 @@ MAX_LOAD1="${MAX_LOAD1:-4}"          # 1 分钟 load 上限（共享机让位红
 LOAD_GUARD_WAIT_SEC="${LOAD_GUARD_WAIT_SEC:-300}"
 LOADAVG_PATH="${LOADAVG_PATH:-/proc/loadavg}"
 
+# 与 runner_gate.sh 同级的资源封顶。IC 单窗 + 双窗会连续运行，只有 load
+# 守卫不足以限制瞬时内存/线程峰值；默认进入 cgroup，缺 systemd-run 时拒绝
+# 启动无界任务。关闭只允许显式诊断，不得成为 cron 默认路径。
+RESOURCE_GUARD="${RESOURCE_GUARD:-1}"
+RESOURCE_GUARDED_ENV="${AQSP_RESOURCE_GUARDED:-0}"
+RESOURCE_CPU_QUOTA="${RESOURCE_CPU_QUOTA:-150%}"
+RESOURCE_MEMORY_MAX="${RESOURCE_MEMORY_MAX:-4G}"
+RESOURCE_MEMORY_SWAP_MAX="${RESOURCE_MEMORY_SWAP_MAX:-0}"
+RESOURCE_TASKS_MAX="${RESOURCE_TASKS_MAX:-256}"
+RESOURCE_RUNTIME_MAX_SEC="${RESOURCE_RUNTIME_MAX_SEC:-3600}"
+ALLOW_UNSCOPED_RUN="${ALLOW_UNSCOPED_RUN:-0}"
+
 log() { printf '[ic-diag %s] %s\n' "$(date '+%F %T')" "$*"; }
 mkdir -p "$OUT_DIR"
 
@@ -54,6 +66,30 @@ if [ "$LOAD_GUARD" = "1" ]; then
     log "load1=$load1 > $MAX_LOAD1，等 30s 再判"
     sleep 30
   done
+fi
+
+# 0.5) 资源封顶：把单窗与双窗一起放进同一个 scope，避免双阶段累计抢占。
+if [ "$RESOURCE_GUARDED_ENV" != "1" ]; then
+  if [ "$RESOURCE_GUARD" != "1" ]; then
+    if [ "$ALLOW_UNSCOPED_RUN" != "1" ]; then
+      log "RESOURCE_GUARD=0 仅允许显式诊断；请设置 ALLOW_UNSCOPED_RUN=1"
+      exit 125
+    fi
+    log "诊断模式：跳过 systemd cgroup 资源封顶"
+  else
+    command -v systemd-run >/dev/null 2>&1 || {
+      log "缺 systemd-run，拒绝启动无界 IC 诊断"
+      exit 125
+    }
+    exec systemd-run --quiet --wait --collect --scope \
+      -p "CPUQuota=${RESOURCE_CPU_QUOTA}" \
+      -p "MemoryMax=${RESOURCE_MEMORY_MAX}" \
+      -p "MemorySwapMax=${RESOURCE_MEMORY_SWAP_MAX}" \
+      -p "TasksMax=${RESOURCE_TASKS_MAX}" \
+      -p "RuntimeMaxSec=${RESOURCE_RUNTIME_MAX_SEC}" \
+      --setenv="AQSP_RESOURCE_GUARDED=1" \
+      bash "$0" "$@"
+  fi
 fi
 
 # 1) 前置校验：代码 / 数据 / venv（与 runner_gate 同）
