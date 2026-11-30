@@ -668,7 +668,9 @@ def snapshot_payload(selected_date: str | None = None) -> dict[str, Any]:
         historical=_is_historical(surface, selected_date),
     )
     if not _is_historical(surface, selected_date):
-        _apply_latest_intraday_failure(payload)
+        status = _read_intraday_status()
+        _supplement_same_run_intraday_source(payload, status)
+        _apply_latest_intraday_failure(payload, status)
         _apply_latest_walkforward_block(payload)
     payload["available_dates"] = list(surface.available_dates)
     return payload
@@ -685,7 +687,9 @@ def snapshot_response(selected_date: str | None = None) -> dict[str, Any]:
     _require_current_snapshot_fresh(surface, selected_date, stale=stale)
     payload = _snapshot_payload(snapshot, historical=historical)
     if not historical:
-        _apply_latest_intraday_failure(payload)
+        status = _read_intraday_status()
+        _supplement_same_run_intraday_source(payload, status)
+        _apply_latest_intraday_failure(payload, status)
         _apply_latest_walkforward_block(payload)
     # Keep the date picker complete after selecting an archive day. Each
     # dated snapshot may contain only its own producer-local date list.
@@ -741,27 +745,67 @@ def _apply_latest_walkforward_block(payload: dict[str, Any]) -> None:
         recommendation_gate["reasons"] = [*reasons, reason]
 
 
-def _apply_latest_intraday_failure(payload: dict[str, Any]) -> None:
-    """Expose a failed refresh without replacing its last valid snapshot."""
+def _intraday_status_path() -> Path:
     raw_path = os.getenv("AQSP_INTRADAY_STATUS", "").strip()
     if raw_path:
-        path = Path(raw_path).expanduser()
-    else:
-        runtime_data_root = os.getenv("AQSP_RUNTIME_DATA_ROOT", "").strip()
-        # The public service always knows its snapshot path, while older
-        # systemd units may not export AQSP_RUNTIME_DATA_ROOT. Infer the
-        # private data root from .../data/runtime/home_dashboard_snapshot.json.
-        base = (
-            Path(runtime_data_root)
-            if runtime_data_root
-            else snapshot_path().parent.parent
-        )
-        path = base / "intraday_refresh_status.json"
+        return Path(raw_path).expanduser()
+    runtime_data_root = os.getenv("AQSP_RUNTIME_DATA_ROOT", "").strip()
+    base = Path(runtime_data_root) if runtime_data_root else snapshot_path().parent.parent
+    return base / "intraday_refresh_status.json"
+
+
+def _read_intraday_status() -> dict[str, Any] | None:
     try:
-        status = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        status = json.loads(_intraday_status_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    return status if isinstance(status, dict) else None
+
+
+def _supplement_same_run_intraday_source(payload: dict[str, Any], status: dict[str, Any] | None) -> None:
+    """Fill missing source labels only from the snapshot's own verified run."""
+    from aqsp.web.research_status import intraday_run, source_time
+
+    source = payload.get("source")
+    if not isinstance(source, dict) or source.get("task_id") != "intraday":
         return
-    if not isinstance(status, dict):
+    if status is None:
+        return
+    current = now_shanghai()
+    selected = str(payload.get("selected_date") or "")
+    if selected != current.astimezone(SHANGHAI_TZ).date().isoformat():
+        return
+    run = intraday_run(status, selected, current=current)
+    updated = status.get("updated_at")
+    generated = source_time(payload.get("generated_at"), current=current)
+    observed = source_time(updated, current=current)
+    if (run.status not in {"completed", "success", "ok", "partial_failed"} or not isinstance(updated, str)
+            or source.get("run_updated_at") != updated or generated is None
+            or observed is None or generated < observed):
+        return
+    freshness = status.get("freshness")
+    provenance = status.get("provenance")
+    if not isinstance(freshness, dict) or freshness.get("provenance_status") != "verified" or not isinstance(provenance, dict):
+        return
+    actual = provenance.get("actual_source")
+    trade_date = provenance.get("latest_trade_date")
+    if not isinstance(actual, str) or actual.strip().lower() in {"", "未记录", "unknown", "-"} or not isinstance(trade_date, str):
+        return
+    try:
+        day = CalendarDate.fromisoformat(trade_date)
+        if day > CalendarDate.fromisoformat(selected):
+            return
+    except ValueError:
+        return
+    for key, value in (("effective", actual.strip()), ("latest_trade_date", trade_date)):
+        previous = source.get(key)
+        if previous is None or (isinstance(previous, str) and previous.strip().lower() in {"", "未记录", "unknown", "-"}):
+            source[key] = value
+
+
+def _apply_latest_intraday_failure(payload: dict[str, Any], status: dict[str, Any] | None) -> None:
+    """Expose a failed refresh without replacing its last valid snapshot."""
+    if status is None:
         return
     source = payload.get("source")
     if not isinstance(source, dict):

@@ -499,3 +499,78 @@ def test_current_snapshot_applies_new_evidence_block_without_changing_saved_data
     blocked = client.get(SNAPSHOT_ROUTE).json()["data"]["recommendation_gate"]
     assert blocked["status"] == "existing_block"
     assert "prior" in blocked["reasons"]
+
+
+def test_current_snapshot_supplements_only_matching_intraday_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import aqsp_bridge
+    import aqsp.core.time
+
+    current = _snapshot("2026-07-14", stale_after="2099-01-01T09:30:00+08:00")
+    current["generated_at"] = "2026-07-14T10:05:00+08:00"
+    current["source"] = {"effective": "未记录", "latest_trade_date": "未记录", "lag_days": 0,
+                         "status": "未记录", "task_id": "intraday", "run_status": "partial_failed",
+                         "run_updated_at": "2026-07-14T10:00:00+08:00", "run_detail": "消息面超时"}
+    current["recommendation_gate"] = {"recommendation_allowed": False, "status": "research_run_not_ready", "reasons": ["消息面超时"]}
+    historical = _snapshot("2026-07-10", stale_after="2026-07-11T09:30:00+08:00")
+    historical["source"] = dict(current["source"])
+    _write_snapshot_files(tmp_path, current=current, historical=historical)
+    path = tmp_path / "home_dashboard_snapshot.json"
+    original = path.read_bytes()
+    status = {"task_id": "intraday", "status": "partial_failed", "reason": "消息面超时",
+              "updated_at": "2026-07-14T10:00:00+08:00",
+              "freshness": {"provenance_status": "verified"},
+              "provenance": {"actual_source": "tencent", "latest_trade_date": "2026-07-14"}}
+    status_path = tmp_path / "intraday.json"
+    status_path.write_text(json.dumps(status), encoding="utf-8")
+    monkeypatch.setenv("AQSP_RESEARCH_SURFACE_SNAPSHOT", str(path))
+    monkeypatch.setenv("AQSP_INTRADAY_STATUS", str(status_path))
+    now = datetime.fromisoformat("2026-07-14T11:00:00+08:00")
+    monkeypatch.setattr(aqsp_bridge, "now_shanghai", lambda: now)
+    monkeypatch.setattr(aqsp.core.time, "now_shanghai", lambda: now)
+    client = TestClient(app_module.app)
+
+    read_status = aqsp_bridge._read_intraday_status
+    reads: list[object] = []
+    def capture_read() -> object:
+        result = read_status()
+        reads.append(result)
+        if len(reads) == 1:
+            status_path.write_text(json.dumps({**status, "status": "completed", "updated_at": "2026-07-14T10:01:00+08:00"}), encoding="utf-8")
+        return result
+    monkeypatch.setattr(aqsp_bridge, "_read_intraday_status", capture_read)
+
+    data = client.get(SNAPSHOT_ROUTE).json()["data"]
+    assert len(reads) == 1
+    assert data["source"]["effective"] == "tencent"
+    assert data["source"]["latest_trade_date"] == "2026-07-14"
+    assert data["source"]["status"] == "未记录"
+    assert data["source"]["run_updated_at"] == "2026-07-14T10:00:00+08:00"
+    assert data["source"]["run_status"] == "partial_failed"
+    assert data["recommendation_gate"] == current["recommendation_gate"]
+    assert path.read_bytes() == original
+    status_path.write_text(json.dumps(status), encoding="utf-8")
+    assert aqsp_bridge.snapshot_payload()["source"]["effective"] == "tencent"
+    assert client.get(SNAPSHOT_ROUTE, params={"date": "2026-07-10"}).json()["data"]["source"]["effective"] == "未记录"
+
+    for change in (
+        {"updated_at": "2026-07-14T10:01:00+08:00"},
+        {"updated_at": "2026-07-15T10:00:00+08:00"},
+        {"status": "running"},
+        {"status": "failed"},
+        {"freshness": {"provenance_status": "unknown"}},
+        {"provenance": {"actual_source": "tencent", "latest_trade_date": "2026-07-15"}},
+    ):
+        status_path.write_text(json.dumps({**status, **change}), encoding="utf-8")
+        assert client.get(SNAPSHOT_ROUTE).json()["data"]["source"]["effective"] == "未记录"
+    status_path.write_text(json.dumps(status), encoding="utf-8")
+    current["generated_at"] = "2026-07-14T09:59:00+08:00"
+    _write_snapshot_files(tmp_path, current=current, historical=historical)
+    assert client.get(SNAPSHOT_ROUTE).json()["data"]["source"]["effective"] == "未记录"
+    current["generated_at"] = "2026-07-14T10:05:00+08:00"
+    current["source"]["effective"] = "existing"
+    current["source"]["latest_trade_date"] = "2026-07-13"
+    _write_snapshot_files(tmp_path, current=current, historical=historical)
+    source = client.get(SNAPSHOT_ROUTE).json()["data"]["source"]
+    assert source["effective"] == "existing" and source["latest_trade_date"] == "2026-07-13"
