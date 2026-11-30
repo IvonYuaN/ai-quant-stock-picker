@@ -555,9 +555,9 @@ case "$ACTION" in
         export AQSP_RUN_TASK_ID="variant_refresh"
         export AQSP_NOTIFY="false"
         export AQSP_GATE_NOTIFY="false"
-        export AQSP_RUNNER_SCRIPT=scripts/variant_refresh.sh
-        export AQSP_RUNNER_TIMEOUT_SECONDS="${AQSP_VARIANT_RUNNER_TIMEOUT_SECONDS:-540}"
-        run_synced_task_with_result
+        # 变体刷新属于离线计算：在线服务机只投递到已登记 runner，
+        # runner 完成后由同一入口拉回状态/产物并刷新 prod 首页快照。
+        run_script "${PROJECT_ROOT}/scripts/runner/dispatch_variant_refresh.sh"
         ;;
     walkforward-gate)
         export AQSP_RUN_TASK_ID="walkforward_gate"

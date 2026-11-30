@@ -10,6 +10,18 @@ policy:
     - shared_compute
     - dedicated_compute
 
+# 任务路由是 fail-closed 的职责声明：未列出的任务不得自动选择节点。
+# data-refresh 需要写 prod 的 raw SQLite，保留在在线服务机并受脚本自身时限约束；
+# 变体与 walk-forward 只允许投递到重计算节点。
+workload_routes:
+  intraday: online_service_bounded
+  daily: online_service_bounded
+  midday: online_service_bounded
+  coldstart: online_service_bounded
+  data-refresh: online_service_bounded_ingest
+  variant-refresh: shared_compute
+  walkforward-gate: shared_compute
+
 nodes:
   - id: aqsp-server
     ssh_host: aqsp-server

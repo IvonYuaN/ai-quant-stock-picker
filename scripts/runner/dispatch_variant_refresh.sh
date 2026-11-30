@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# dispatch_variant_refresh.sh — 在线服务机只投递变体刷新到 runner，并拉回产物。
+# 变体实验读取 runner 同步的 raw SQLite；在线服务机不加载数据库、不执行 Python 变体计算。
+set -euo pipefail
+
+RUNNER_HOST="${RUNNER_HOST:-root@38.147.170.174}"
+RUNNER_PORT="${RUNNER_PORT:-31777}"
+RUNNER_ROOT="${RUNNER_ROOT:-/opt/aqsp-runner}"
+RUNNER_NODE_ID="${RUNNER_NODE_ID:-aqsp-runner}"
+RUNNER_UNIT="${RUNNER_UNIT:-aqsp-variant-refresh-dispatched}"
+DISPATCH_TIMEOUT_SECONDS="${AQSP_VARIANT_DISPATCH_TIMEOUT_SECONDS:-900}"
+PROJECT_ROOT="${AQSP_PROJECT_ROOT:-/opt/aqsp}"
+RUNTIME_ROOT="${AQSP_RUNTIME_ROOT:-$PROJECT_ROOT}"
+RUNTIME_DATA_ROOT="${AQSP_RUNTIME_DATA_ROOT:-${RUNTIME_ROOT}/data}"
+LOCAL_VARIANT_ROOT="${AQSP_VARIANT_RUNTIME_ROOT:-${RUNTIME_DATA_ROOT}/runtime}"
+
+if [ "$RUNNER_NODE_ID" != "aqsp-runner" ]; then
+  echo "拒绝投递：未登记或非重计算节点 RUNNER_NODE_ID=${RUNNER_NODE_ID}" >&2
+  exit 125
+fi
+case "$RUNNER_HOST" in
+  aqsp-server|root@aqsp-server|*aqsp-server*)
+    echo "拒绝投递：aqsp-server 是在线服务机，禁止运行变体计算" >&2
+    exit 125
+    ;;
+esac
+case "$DISPATCH_TIMEOUT_SECONDS" in
+  ''|*[!0-9]*|0)
+    echo "拒绝投递：AQSP_VARIANT_DISPATCH_TIMEOUT_SECONDS 必须是正整数" >&2
+    exit 125
+    ;;
+esac
+
+command -v ssh >/dev/null 2>&1 || { echo "缺少 ssh，拒绝投递变体刷新" >&2; exit 1; }
+command -v rsync >/dev/null 2>&1 || { echo "缺少 rsync，拒绝拉回变体产物" >&2; exit 1; }
+command -v timeout >/dev/null 2>&1 || { echo "缺少 timeout，拒绝无界投递变体刷新" >&2; exit 125; }
+
+SSH=(ssh -p "$RUNNER_PORT" -o BatchMode=yes -o ConnectTimeout="${RUNNER_CONNECT_TIMEOUT_SECONDS:-15}" -o ServerAliveInterval=5 -o ServerAliveCountMax=3)
+RSYNC_SSH="ssh -p ${RUNNER_PORT} -o BatchMode=yes -o ConnectTimeout=${RUNNER_CONNECT_TIMEOUT_SECONDS:-15} -o ServerAliveInterval=5 -o ServerAliveCountMax=3"
+REMOTE_VARIANT_ROOT="$RUNNER_ROOT/variant_run"
+REMOTE_STATUS="$REMOTE_VARIANT_ROOT/variant_refresh_status.json"
+REMOTE_RESULTS="$REMOTE_VARIANT_ROOT/variant_results.json"
+REMOTE_CURSOR="$REMOTE_VARIANT_ROOT/variant_results_cursor.json"
+
+# systemd --wait 将等待发生在 runner；本机只等待 SSH，不执行变体 Python。
+set +e
+timeout --signal=TERM --kill-after=15s "$DISPATCH_TIMEOUT_SECONDS" \
+  "${SSH[@]}" "$RUNNER_HOST" \
+  "RUNNER_ROOT='$RUNNER_ROOT' RUNNER_UNIT='$RUNNER_UNIT' VARIANT_ROOT='$REMOTE_VARIANT_ROOT' bash -s" <<'REMOTE'
+set -euo pipefail
+: "${RUNNER_ROOT:?}"
+: "${RUNNER_UNIT:?}"
+: "${VARIANT_ROOT:?}"
+RELEASE="$RUNNER_ROOT/aqsp-scheduler-current"
+SCRIPT="$RELEASE/scripts/maintenance/variant_refresh.sh"
+DB="$RUNNER_ROOT/data/astocks_raw.db"
+[ -d "$RUNNER_ROOT" ] || { echo "runner 根目录不存在: $RUNNER_ROOT" >&2; exit 2; }
+[ -x "$SCRIPT" ] || { echo "runner 变体脚本不存在或不可执行: $SCRIPT" >&2; exit 2; }
+[ -s "$DB" ] || { echo "runner raw SQLite 不存在或为空: $DB" >&2; exit 2; }
+mkdir -p "$VARIANT_ROOT/logs"
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "${RUNNER_UNIT}.service"; then
+  echo "变体刷新已在 runner 运行，跳过重复投递: ${RUNNER_UNIT}.service"
+  exit 0
+fi
+command -v systemd-run >/dev/null 2>&1 || {
+  echo "runner 缺少 systemd-run，拒绝无界投递变体刷新" >&2
+  exit 125
+}
+systemd-run --quiet --wait --collect --unit="$RUNNER_UNIT" \
+  -p CPUQuota=100% -p MemoryMax=3G -p MemorySwapMax=0 \
+  -p TasksMax=128 -p RuntimeMaxSec=900 \
+  --setenv=AQSP_COMPUTE_NODE_ID=aqsp-runner \
+  --setenv=AQSP_PROJECT_ROOT="$RELEASE" \
+  --setenv=AQSP_RUNTIME_ROOT="$RUNNER_ROOT" \
+  --setenv=AQSP_RUNTIME_DATA_ROOT="$RUNNER_ROOT/data" \
+  --setenv=AQSP_VARIANT_DB="$DB" \
+  --setenv=AQSP_VARIANT_RESULTS="$VARIANT_ROOT/variant_results.json" \
+  --setenv=AQSP_VARIANT_REFRESH_STATUS="$VARIANT_ROOT/variant_refresh_status.json" \
+  --setenv=AQSP_VARIANT_CURSOR_PATH="$VARIANT_ROOT/variant_results_cursor.json" \
+  --setenv=AQSP_VARIANT_REFRESH_LOCK="$VARIANT_ROOT/variant-results-refresh.lock" \
+  --setenv=AQSP_VARIANT_LOG_DIR="$VARIANT_ROOT/logs" \
+  --setenv=AQSP_HOME_SNAPSHOT_PATH="$VARIANT_ROOT/home_dashboard_snapshot.json" \
+  --working-directory="$RUNNER_ROOT" \
+  /bin/bash "$SCRIPT"
+REMOTE
+REMOTE_RC=$?
+set -e
+
+# 状态/结果即使任务失败也尽量拉回，供首页显示 failed/timed_out，而不是沿用旧 completed。
+mkdir -p "$LOCAL_VARIANT_ROOT"
+for pair in \
+  "$REMOTE_STATUS|$LOCAL_VARIANT_ROOT/variant_refresh_status.json" \
+  "$REMOTE_RESULTS|$LOCAL_VARIANT_ROOT/variant_results.json" \
+  "$REMOTE_CURSOR|$LOCAL_VARIANT_ROOT/variant_results_cursor.json"; do
+  remote_path="${pair%%|*}"
+  local_path="${pair#*|}"
+  if "${SSH[@]}" "$RUNNER_HOST" "test -f '$remote_path'" >/dev/null 2>&1; then
+    tmp_path="${local_path}.dispatch.$$"
+    if rsync -a -e "$RSYNC_SSH" "$RUNNER_HOST:$remote_path" "$tmp_path"; then
+      mv -f -- "$tmp_path" "$local_path"
+    else
+      rm -f -- "$tmp_path"
+      echo "警告：拉回变体产物失败: $remote_path" >&2
+    fi
+  fi
+done
+
+# 首页快照由 prod 读取已拉回的私有产物生成；不在 runner 侧把快照当生产证据。
+if [ -f "$LOCAL_VARIANT_ROOT/variant_refresh_status.json" ] && [ -x "$PROJECT_ROOT/scripts/runtime_python.sh" ]; then
+  # 仅刷新展示快照，失败不覆盖变体任务原始退出码。
+  # shellcheck disable=SC1090
+  source "$PROJECT_ROOT/scripts/runtime_python.sh"
+  PYTHON_BIN="$(aqsp_runtime_python "$PROJECT_ROOT")"
+  if aqsp_require_runtime_python "$PYTHON_BIN"; then
+    AQSP_RUN_TASK_ID=variant-refresh "$PYTHON_BIN" "$PROJECT_ROOT/scripts/write_home_snapshot.py" --task-id variant-refresh >/dev/null 2>&1 || true
+  fi
+fi
+
+exit "$REMOTE_RC"

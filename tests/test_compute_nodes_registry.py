@@ -46,3 +46,13 @@ def test_compute_nodes_registry_has_runner_resource_limits() -> None:
         "tasks_max": 256,
         "runtime_max_seconds": 57600,
     }
+
+
+def test_compute_nodes_registry_declares_fail_closed_workload_routes() -> None:
+    payload = _load_registry()
+    routes = payload["workload_routes"]
+
+    assert routes["variant-refresh"] == "shared_compute"
+    assert routes["walkforward-gate"] == "shared_compute"
+    assert routes["data-refresh"] == "online_service_bounded_ingest"
+    assert routes["intraday"] == "online_service_bounded"
