@@ -1929,7 +1929,11 @@ def _walkforward_evidence(*, evaluated_at: datetime) -> tuple[bool, datetime | N
     """Load production status and gate sidecar as one fail-closed evidence set."""
     status = _read_json_object(
         _runtime_json_path(
-            "AQSP_WALKFORWARD_PRODUCTION_STATUS",
+            (
+                "AQSP_WALKFORWARD_STATUS_TARGET"
+                if os.getenv("AQSP_WALKFORWARD_STATUS_TARGET", "").strip()
+                else "AQSP_WALKFORWARD_PRODUCTION_STATUS"
+            ),
             "data/walkforward_production_status.json",
         )
     )

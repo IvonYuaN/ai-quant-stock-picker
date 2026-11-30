@@ -259,6 +259,8 @@ def test_main_writes_clamped_start_back_to_args(tmp_path: Path, monkeypatch) -> 
         )
         return 0, 12345
 
+    # Exercise window propagation independently of the formal evidence guard.
+    monkeypatch.setattr(gate_mod, "_formal_gate_readiness_issue", lambda: "")
     monkeypatch.setattr(gate_mod, "_execute_child_walkforward", fake_execute)
     monkeypatch.setattr(
         "sys.argv",

@@ -2060,6 +2060,7 @@ class DashboardDataProvider:
             return ""
         status_label = {
             "blocked_resources": "资源不足阻塞",
+            "blocked_evidence": "证据与运行预算未就绪",
             "timeout": "超时",
             "failed": "失败",
             "error": "错误",
@@ -2087,6 +2088,8 @@ class DashboardDataProvider:
             parts.append(f"gate 数据至 {gate_data_end}")
         if status_value == "blocked_resources":
             parts.append("后续换更大机器或显式放行后再跑")
+        elif status_value == "blocked_evidence":
+            parts.append("需核验 PIT、数据快照身份与运行预算")
         elif status_value in {"timeout", "failed", "error", "blocked_running"}:
             parts.append("后续需重跑生产 walk-forward")
         elif both_pass is False:

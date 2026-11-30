@@ -12,9 +12,12 @@ report.md / gate_summary.md 会被拉成 runner.* 前缀，在 prod 侧伪造出
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT_ROOT / "scripts" / "runner_fetch.sh"
@@ -66,7 +69,12 @@ _FAKE_RSYNC = """#!/usr/bin/env bash
 # 只创建目标文件，不真的传输；最后一个参数是目标路径
 for last in "$@"; do :; done
 mkdir -p "$(dirname "$last")"
-printf 'stub\\n' >"$last"
+if [[ "$last" == *".runner.status."* ]]; then
+  [ "${FAKE_RSYNC_FAIL:-0}" = "1" ] && exit 1
+  printf '%s' "${FAKE_FETCHED_STATUS_JSON}" >"$last"
+else
+  printf 'stub\\n' >"$last"
+fi
 exit 0
 """
 
@@ -104,6 +112,7 @@ def _fake_bin(
         "FAKE_GATE_AGE_H": str(gate_age_h),
         "FAKE_STATUS_PRESENT": str(status_present),
         "FAKE_STATUS_VALUE": status_value,
+        "FAKE_FETCHED_STATUS_JSON": json.dumps({"status": status_value, "detail": status_detail}),
         "FAKE_STATUS_DETAIL": status_detail,
         "FAKE_STATUS_AGE_MIN": str(status_age_min),
         "FAKE_SKIP_TAIL": skip_tail,
@@ -315,3 +324,88 @@ def test_runner_fetch_keeps_stale_status_when_gate_refused(tmp_path: Path) -> No
     # 回传的副本仍在（留证），但监控 status_path 不得被写成这一跑的状态
     assert (gate_dir / "runner.walkforward_production_status.json").exists()
     assert not status_target.exists(), "gate 未过门时不应提升 status，否则与旧 gate 错位"
+
+
+def test_runner_fetch_blocked_evidence_overrides_fresh_ready(tmp_path: Path) -> None:
+    prod = tmp_path / "prod"
+    prod.mkdir()
+    gate = prod / "walkforward_gate.json"
+    gate.write_text("old gate", encoding="utf-8")
+    promoter = _write_fake_promote(tmp_path, exit_code=0)
+    result, gate_dir = _run(
+        tmp_path, ready_present=1, gate_present=1, status_present=1,
+        status_value="blocked_evidence", gate_target=str(gate), promote_py=str(promoter),
+    )
+    assert result.returncode == 3
+    assert gate.read_text(encoding="utf-8") == "old gate"
+    assert not (gate_dir / "promote_result.txt").exists()
+    assert not (gate_dir / "runner.walkforward_gate.json").exists()
+    assert list((gate_dir / "runner.stale").glob("*/walkforward_gate.json"))
+    assert json.loads((prod / "walkforward_production_status.json").read_text())["status"] == "blocked_evidence"
+    assert _result_env(gate_dir)["verdict"] == "BLOCKED"
+
+
+def test_runner_fetch_blocked_evidence_without_ready_syncs_status(tmp_path: Path) -> None:
+    gate = tmp_path / "prod" / "walkforward_gate.json"
+    result, _ = _run(tmp_path, status_present=1, status_value="blocked_evidence", gate_target=str(gate))
+    assert result.returncode == 3
+    assert json.loads(gate.with_name("walkforward_production_status.json").read_text())["status"] == "blocked_evidence"
+
+
+def test_runner_fetch_rejects_changed_or_invalid_status_and_transfer_failure(tmp_path: Path) -> None:
+    for case, payload, fail in (("changed", '{"status":"blocked_evidence"}', "0"), ("invalid", "{", "0"), ("failure", "{}", "1")):
+        root = tmp_path / case
+        root.mkdir()
+        _, env = _fake_bin(root, ready_present=1, gate_present=1, status_present=1, status_value="completed", gate_target=str(root / "prod" / "walkforward_gate.json"))
+        env.update(FAKE_FETCHED_STATUS_JSON=payload, FAKE_RSYNC_FAIL=fail)
+        result = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=env, cwd=PROJECT_ROOT)
+        assert result.returncode != 0
+        assert not (root / "gate_run" / "promote_result.txt").exists()
+        status = root / "prod" / "walkforward_production_status.json"
+        if case == "changed":
+            assert json.loads(status.read_text())["status"] == "blocked_evidence"
+        else:
+            assert not status.exists()
+
+
+@pytest.mark.parametrize("status", ["running", "preparing_child", "failed", "timeout", "error"])
+def test_runner_fetch_does_not_promote_fresh_old_gate_when_status_not_completed(
+    tmp_path: Path, status: str,
+) -> None:
+    prod = tmp_path / "prod"
+    prod.mkdir()
+    gate = prod / "walkforward_gate.json"
+    gate.write_text("old gate", encoding="utf-8")
+    existing_status = prod / "walkforward_production_status.json"
+    existing_status.write_text('{"status":"completed"}', encoding="utf-8")
+    result, gate_dir = _run(
+        tmp_path, ready_present=1, gate_present=1, status_present=1,
+        status_value=status, gate_target=str(gate),
+        promote_py=str(_write_fake_promote(tmp_path, exit_code=0)),
+    )
+    assert result.returncode == 3
+    assert gate.read_text(encoding="utf-8") == "old gate"
+    assert existing_status.read_text(encoding="utf-8") == '{"status":"completed"}'
+    assert not (gate_dir / "promote_result.txt").exists()
+    assert not (gate_dir / "runner.walkforward_gate.json").exists()
+    assert _result_env(gate_dir)["verdict"] == "NO_RESULT"
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_runner_fetch_uses_configured_status_path_priority(tmp_path: Path, override: bool) -> None:
+    gate = tmp_path / "prod" / "walkforward_gate.json"
+    configured = tmp_path / "runtime" / "status.json"
+    explicit = tmp_path / "override" / "status.json"
+    _, env = _fake_bin(tmp_path, status_present=1, status_value="blocked_evidence", gate_target=str(gate))
+    env["AQSP_WALKFORWARD_PRODUCTION_STATUS"] = str(configured)
+    if override:
+        env["AQSP_WALKFORWARD_STATUS_TARGET"] = str(explicit)
+    else:
+        env.pop("AQSP_WALKFORWARD_STATUS_TARGET", None)
+    result = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=env, cwd=PROJECT_ROOT)
+    assert result.returncode == 3
+    target = explicit if override else configured
+    assert json.loads(target.read_text())["status"] == "blocked_evidence"
+    assert not gate.with_name("walkforward_production_status.json").exists()
+    if override:
+        assert not configured.exists()

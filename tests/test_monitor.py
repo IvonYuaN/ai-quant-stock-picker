@@ -340,8 +340,9 @@ class TestMonitorChecker:
             assert result.triggered is True
             assert result.severity == "warning"
 
+    @pytest.mark.parametrize("status", ["blocked_resources", "blocked_evidence"])
     def test_monitor_walkforward_runtime_alerts_when_resources_blocked(
-        self, sample_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, sample_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str
     ) -> None:
         checker = MonitorChecker(config_path=str(sample_config))
         gate_path = tmp_path / "walkforward_gate.json"
@@ -364,7 +365,7 @@ class TestMonitorChecker:
         status_path.write_text(
             json.dumps(
                 {
-                    "status": "blocked_resources",
+                    "status": status,
                     "updated_at": "2026-07-24T17:00:00+08:00",
                     "detail": "server memory too low",
                 }
@@ -381,7 +382,7 @@ class TestMonitorChecker:
 
         assert result.triggered is True
         assert result.severity == "critical"
-        assert result.message == "walk-forward 未完成: blocked_resources"
+        assert result.message == f"walk-forward 未完成: {status}"
         assert result.details["production_detail"] == "server memory too low"
 
     def test_monitor_variant_refresh_runtime_is_healthy_when_completed_in_window(

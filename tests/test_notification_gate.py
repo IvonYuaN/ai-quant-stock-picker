@@ -474,3 +474,69 @@ def test_coverage_reason_falls_back_to_min_symbols_without_stock_symbols(
     coverage = [r for r in reasons if "全市场覆盖不足" in r]
     assert coverage, reasons
     assert "300/3000" in coverage[0], coverage[0]
+
+
+def test_notification_blocked_production_status_overrides_old_gate(tmp_path):
+    from datetime import date
+
+    gate = _write_gate(tmp_path)
+    (tmp_path / "walkforward_production_status.json").write_text(
+        json.dumps({"status": "blocked_evidence", "updated_at": "2026-06-02T01:00:00+08:00"})
+    )
+    ok, reasons = _check_notification_gate(cold_start_days=30, gate_path=gate, validation_date=date(2026, 6, 5))
+    assert not ok
+    assert any("blocked_evidence" in reason for reason in reasons)
+
+
+def test_production_status_time_and_configured_path(tmp_path, monkeypatch):
+    from datetime import date
+
+    gate = _write_gate(tmp_path)
+    configured = tmp_path / "other" / "status.json"
+    configured.parent.mkdir()
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(configured))
+    for updated, expected in [
+        ("2026-05-31T23:00:00+08:00", True),
+        ("2026-06-01T00:00:00+08:00", False),
+        ("2026-06-01T00:00:00", False),
+        ("invalid", False),
+    ]:
+        configured.write_text(json.dumps({"status": "blocked_evidence", "updated_at": updated}))
+        ok, _ = _check_notification_gate(cold_start_days=30, gate_path=gate, validation_date=date(2026, 6, 5))
+        assert ok is expected
+
+
+def test_notification_status_missing_is_compatible_but_corrupt_blocks(tmp_path):
+    from datetime import date
+
+    gate = _write_gate(tmp_path)
+    status = tmp_path / "walkforward_production_status.json"
+    def check():
+        return _check_notification_gate(
+            cold_start_days=30, gate_path=gate, validation_date=date(2026, 6, 5)
+        )
+
+    assert check()[0]
+    for content in ("{broken", "[]", "null", "\ufffd"):
+        status.write_text(content, encoding="utf-8")
+        ok, reasons = check()
+        assert not ok
+        assert any("生产状态" in reason for reason in reasons)
+    status.unlink()
+    status.mkdir()
+    assert not check()[0]
+
+
+def test_notification_status_target_takes_precedence(tmp_path, monkeypatch):
+    from datetime import date
+
+    gate = _write_gate(tmp_path)
+    configured = tmp_path / "configured.json"
+    target = tmp_path / "target.json"
+    configured.write_text(json.dumps({"status": "completed"}))
+    target.write_text(json.dumps({"status": "blocked_evidence", "updated_at": "2026-06-02T01:00:00+08:00"}))
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(configured))
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(target))
+    ok, reasons = _check_notification_gate(cold_start_days=30, gate_path=gate, validation_date=date(2026, 6, 5))
+    assert not ok
+    assert any("blocked_evidence" in reason for reason in reasons)
