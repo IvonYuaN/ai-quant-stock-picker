@@ -30,3 +30,15 @@ def test_dispatch_gate_has_runner_identity_and_resource_guard() -> None:
     )
     assert "AQSP_COMPUTE_NODE_ID=aqsp-runner" in dispatch
     assert "systemd-run" in dispatch
+
+
+def test_dispatch_gate_refuses_online_service_and_unregistered_nodes() -> None:
+    dispatch = (PROJECT_ROOT / "scripts" / "runner" / "dispatch_gate.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert 'RUNNER_NODE_ID="${RUNNER_NODE_ID:-aqsp-runner}"' in dispatch
+    assert 'RUNNER_NODE_ID" != "aqsp-runner"' in dispatch
+    assert "aqsp-server" in dispatch
+    assert "拒绝投递" in dispatch
+    assert "timeout --signal=TERM" in dispatch
