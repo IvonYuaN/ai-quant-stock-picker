@@ -29,6 +29,17 @@ def _runtime_dependencies():
     return BaostockSource, DataCache
 
 
+
+def _normalize_symbol(symbol: str) -> str:
+    """Normalize SQLite symbols to Baostock's six digit code input."""
+    value = str(symbol).strip()
+    if value.startswith(("sh.", "sz.", "bj.")):
+        value = value.split(".", 1)[1]
+    elif "." in value:
+        value = value.split(".", 1)[0]
+    return value
+
+
 def _symbols_from_db(path: Path, limit: int) -> list[str]:
     with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
         rows = conn.execute(
@@ -55,9 +66,10 @@ def run_smoke(
         raise ValueError("start_year must be <= end_year")
 
     source_class, cache_class = _runtime_dependencies()
+    normalized_symbols = [_normalize_symbol(symbol) for symbol in symbols]
     cache = cache_class(cache_path)
     source = source_class(cache=cache)
-    frames = source.fetch_financial_pit(symbols, start_year, end_year)
+    frames = source.fetch_financial_pit(normalized_symbols, start_year, end_year)
     for symbol, frame in frames.items():
         cache.set_financial(symbol, frame, source="baostock")
     rows = sum(len(frame) for frame in frames.values())

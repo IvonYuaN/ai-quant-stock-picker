@@ -21,6 +21,11 @@ def test_symbols_from_db_is_bounded_and_read_only(tmp_path: Path) -> None:
     assert pit_financial_smoke._symbols_from_db(path, 1) == ["000001"]
 
 
+def test_normalize_symbol_strips_sqlite_exchange_suffix() -> None:
+    assert pit_financial_smoke._normalize_symbol("000001.SZ") == "000001"
+    assert pit_financial_smoke._normalize_symbol("sh.600000") == "600000"
+
+
 def test_run_smoke_writes_pit_rows_through_existing_cache(monkeypatch, tmp_path: Path) -> None:
     class FakeCache:
         def __init__(self, db_path):
