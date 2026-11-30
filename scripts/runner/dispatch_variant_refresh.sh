@@ -9,6 +9,7 @@ RUNNER_ROOT="${RUNNER_ROOT:-/opt/aqsp-runner}"
 RUNNER_NODE_ID="${RUNNER_NODE_ID:-aqsp-runner}"
 RUNNER_UNIT="${RUNNER_UNIT:-aqsp-variant-refresh-dispatched}"
 DISPATCH_TIMEOUT_SECONDS="${AQSP_VARIANT_DISPATCH_TIMEOUT_SECONDS:-900}"
+TRANSFER_TIMEOUT_SECONDS="${AQSP_VARIANT_TRANSFER_TIMEOUT_SECONDS:-30}"
 PROJECT_ROOT="${AQSP_PROJECT_ROOT:-/opt/aqsp}"
 RUNTIME_ROOT="${AQSP_RUNTIME_ROOT:-$PROJECT_ROOT}"
 RUNTIME_DATA_ROOT="${AQSP_RUNTIME_DATA_ROOT:-${RUNTIME_ROOT}/data}"
@@ -27,6 +28,12 @@ fi
 case "$DISPATCH_TIMEOUT_SECONDS" in
   ''|*[!0-9]*|0)
     echo "拒绝投递：AQSP_VARIANT_DISPATCH_TIMEOUT_SECONDS 必须是正整数" >&2
+    exit 125
+    ;;
+esac
+case "$TRANSFER_TIMEOUT_SECONDS" in
+  ''|*[!0-9]*|0)
+    echo "拒绝投递：AQSP_VARIANT_TRANSFER_TIMEOUT_SECONDS 必须是正整数" >&2
     exit 125
     ;;
 esac
@@ -60,7 +67,7 @@ DB="$RUNNER_ROOT/data/astocks_raw.db"
 mkdir -p "$VARIANT_ROOT/logs"
 if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "${RUNNER_UNIT}.service"; then
   echo "变体刷新已在 runner 运行，跳过重复投递: ${RUNNER_UNIT}.service"
-  exit 0
+  exit 75
 fi
 command -v systemd-run >/dev/null 2>&1 || {
   echo "runner 缺少 systemd-run，拒绝无界投递变体刷新" >&2
@@ -86,22 +93,40 @@ REMOTE
 REMOTE_RC=$?
 set -e
 
+# 另一轮仍在运行时，不能把其尚未完成的产物当作本轮结果拉回。
+case "$REMOTE_RC" in
+  75|124|137|255)
+    # 超时、断连或重复投递时无法确认远端停止，不读取可能仍在变化的文件。
+    exit "$REMOTE_RC"
+    ;;
+esac
+
 # 状态/结果即使任务失败也尽量拉回，供首页显示 failed/timed_out，而不是沿用旧 completed。
 mkdir -p "$LOCAL_VARIANT_ROOT"
+TRANSFER_RC=0
 for pair in \
   "$REMOTE_STATUS|$LOCAL_VARIANT_ROOT/variant_refresh_status.json" \
   "$REMOTE_RESULTS|$LOCAL_VARIANT_ROOT/variant_results.json" \
   "$REMOTE_CURSOR|$LOCAL_VARIANT_ROOT/variant_results_cursor.json"; do
   remote_path="${pair%%|*}"
   local_path="${pair#*|}"
-  if "${SSH[@]}" "$RUNNER_HOST" "test -f '$remote_path'" >/dev/null 2>&1; then
+  probe_rc=0
+  timeout --signal=TERM --kill-after=2s "$TRANSFER_TIMEOUT_SECONDS" \
+    "${SSH[@]}" "$RUNNER_HOST" "test -f '$remote_path'" >/dev/null 2>&1 || probe_rc=$?
+  if [ "$probe_rc" -eq 0 ]; then
     tmp_path="${local_path}.dispatch.$$"
-    if rsync -a -e "$RSYNC_SSH" "$RUNNER_HOST:$remote_path" "$tmp_path"; then
+    if timeout --signal=TERM --kill-after=2s "$TRANSFER_TIMEOUT_SECONDS" \
+      rsync -a -e "$RSYNC_SSH" "$RUNNER_HOST:$remote_path" "$tmp_path"; then
       mv -f -- "$tmp_path" "$local_path"
     else
       rm -f -- "$tmp_path"
       echo "警告：拉回变体产物失败: $remote_path" >&2
+      TRANSFER_RC=1
     fi
+  elif [ "$probe_rc" -ne 1 ]; then
+    echo "警告：检查变体产物失败或超时: $remote_path" >&2
+    TRANSFER_RC=1
+    break
   fi
 done
 
@@ -116,4 +141,7 @@ if [ -f "$LOCAL_VARIANT_ROOT/variant_refresh_status.json" ] && [ -x "$PROJECT_RO
   fi
 fi
 
-exit "$REMOTE_RC"
+if [ "$REMOTE_RC" -ne 0 ]; then
+  exit "$REMOTE_RC"
+fi
+exit "$TRANSFER_RC"
