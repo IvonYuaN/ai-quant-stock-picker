@@ -202,3 +202,110 @@ def test_gate_freshness_absent_file_returns_not_present(tmp_path, monkeypatch):
     )
     out = app_module._gate_freshness()
     assert out == {"present": False, "verdict": None, "generated_at": None, "updated": None}
+
+
+def test_gate_freshness_reports_newer_block_without_hiding_metrics(tmp_path, monkeypatch):
+    import json
+
+    from aqsp.core.time import today_shanghai
+    from aqsp.walkforward_gate import build_walkforward_gate_payload
+
+    gate = tmp_path / "walkforward_gate.json"
+    payload = build_walkforward_gate_payload(
+        dsr=1.2, pbo=0.2, run_date=today_shanghai().isoformat(),
+        start="2023-01-01", end="2024-12-31", n_periods=12, n_variants=8,
+        metadata={
+            "effective_symbols": 3200,
+            "production_gate_coverage": {"stock_symbols": 3200},
+            "backtest_assumptions": {
+                "uses_raw_prices": True, "uses_point_in_time_data": True,
+                "train_test_separated": True, "has_purge_window": True,
+                "includes_transaction_costs": True, "includes_slippage": True,
+                "excludes_not_executable": True, "cost_model": "fee+slippage",
+            },
+        },
+    )
+    gate.write_text(json.dumps(payload))
+    monkeypatch.setattr(app_module, "_gate_freshness_candidates", lambda: [str(gate)])
+    assert app_module._gate_freshness()["verdict"] == "pass"
+    (tmp_path / "walkforward_production_status.json").write_text(
+        json.dumps({"status": "blocked_evidence", "updated_at": "2099-11-30T10:00:00+08:00"})
+    )
+    result = app_module._gate_freshness()
+    assert result["verdict"] == "blocked"
+    assert result["both_pass"] is False
+    assert result["historical_both_pass"] is True
+    assert result["deflated_sharpe"] == 1.2
+
+
+def test_gate_freshness_blocks_corrupt_configured_status(tmp_path, monkeypatch):
+    import json
+
+    gate = tmp_path / "walkforward_gate.json"
+    gate.write_text(json.dumps({"run_date": "2026-11-29", "both_pass": True}))
+    configured = tmp_path / "status.json"
+    configured.write_text("{")
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(configured))
+    monkeypatch.setattr(app_module, "_gate_freshness_candidates", lambda: [str(gate)])
+    assert app_module._gate_freshness()["verdict"] == "blocked"
+
+
+def test_gate_freshness_does_not_report_pass_for_unverified_sidecar(tmp_path, monkeypatch):
+    import json
+
+    gate = tmp_path / "walkforward_gate.json"
+    gate.write_text(json.dumps({"run_date": "2026-11-29", "both_pass": True}))
+    monkeypatch.setattr(app_module, "_gate_freshness_candidates", lambda: [str(gate)])
+    result = app_module._gate_freshness()
+    assert result["verdict"] != "pass"
+    assert result["both_pass"] is False
+    assert result["historical_both_pass"] is True
+
+
+def test_gate_freshness_blocks_non_boolean_pass_flag(tmp_path, monkeypatch):
+    import json
+
+    gate = tmp_path / "walkforward_gate.json"
+    gate.write_text(json.dumps({"both_pass": "false"}))
+    monkeypatch.setattr(app_module, "_gate_freshness_candidates", lambda: [str(gate)])
+    result = app_module._gate_freshness()
+    assert result["verdict"] == "blocked"
+    assert result["both_pass"] is False
+
+
+def test_gate_freshness_allows_fully_verified_gate(tmp_path, monkeypatch):
+    import json
+    from aqsp.core.time import today_shanghai
+    from aqsp.walkforward_gate import build_walkforward_gate_payload
+
+    gate = tmp_path / "walkforward_gate.json"
+    payload = build_walkforward_gate_payload(
+        dsr=1.9, pbo=0.24, run_date=today_shanghai().isoformat(),
+        start="2023-01-01", end="2024-12-31", n_periods=12, n_variants=8,
+        metadata={
+            "effective_symbols": 3200,
+            "production_gate_coverage": {"stock_symbols": 3200},
+            "backtest_assumptions": {
+                "uses_raw_prices": True, "uses_point_in_time_data": True,
+                "train_test_separated": True, "has_purge_window": True,
+                "includes_transaction_costs": True, "includes_slippage": True,
+                "excludes_not_executable": True, "cost_model": "fee+slippage",
+            },
+        },
+    )
+    gate.write_text(json.dumps(payload))
+    monkeypatch.setattr(app_module, "_gate_freshness_candidates", lambda: [str(gate)])
+    assert app_module._gate_freshness()["verdict"] == "pass"
+
+
+def test_gate_freshness_uses_configured_gate_and_does_not_fallback(tmp_path, monkeypatch):
+    import json
+
+    gate = tmp_path / "custom" / "gate.json"
+    gate.parent.mkdir()
+    gate.write_text(json.dumps({"run_date": "2026-11-29", "both_pass": False}))
+    monkeypatch.setenv("AQSP_RUNTIME_ROOT", str(tmp_path))
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", "custom/gate.json")
+    assert app_module._gate_freshness()["generated_at"] == "2026-11-29"
+    gate.unlink()
+    assert app_module._gate_freshness()["present"] is False

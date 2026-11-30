@@ -13,6 +13,7 @@ import { changeClass } from "@/lib/format";
 import { api, type PaperArenaPayload } from "@/lib/api";
 import { paperNavOption } from "@/lib/chart-options";
 import { buildDailyView } from "@/lib/daily-view";
+import { gatePresentation } from "@/lib/research-view";
 import { isAsOfStale, sleeveVerdict, unknownExcessCount } from "@/lib/paper-arena-view";
 import { useThemeMode } from "@/lib/theme-mode";
 import { cn } from "@/lib/utils";
@@ -156,6 +157,7 @@ export function BacktestPage() {
   const suite = data.variant_suite;
   const chain = data.research_chain;
   const gate = data.recommendation_gate;
+  const gateState = gatePresentation(gate);
 
   return (
     <div className="aq-page aq-module-page">
@@ -179,8 +181,8 @@ export function BacktestPage() {
 
       {gate ? (
         <ToneCallout
-          tone={gate.recommendation_allowed ? "ok" : "warn"}
-          title={gate.recommendation_allowed ? "门禁放行" : "门禁未放行"}
+          tone={gateState === "ready" ? "ok" : "warn"}
+          title={gateState === "ready" ? "门禁放行" : "仅研究观察，门禁未放行"}
           detail={gate.reasons.length ? gate.reasons.join(" · ") : "未记录阻断原因"}
         />
       ) : null}

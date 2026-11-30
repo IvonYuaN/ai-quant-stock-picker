@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from aqsp.core.time import now_shanghai
 from aqsp.portfolio.parameter_snapshot import ParameterSnapshot, parse_parameter_snapshot
 from aqsp.web.home_snapshot import HomeSnapshotTechnicalBasis, technical_basis_from_dict
+from aqsp.walkforward_gate import production_status_blocks_gate
 
 
 DEFAULT_SNAPSHOT_PATH = "data/runtime/home_dashboard_snapshot.json"
@@ -668,6 +669,7 @@ def snapshot_payload(selected_date: str | None = None) -> dict[str, Any]:
     )
     if not _is_historical(surface, selected_date):
         _apply_latest_intraday_failure(payload)
+        _apply_latest_walkforward_block(payload)
     payload["available_dates"] = list(surface.available_dates)
     return payload
 
@@ -684,6 +686,7 @@ def snapshot_response(selected_date: str | None = None) -> dict[str, Any]:
     payload = _snapshot_payload(snapshot, historical=historical)
     if not historical:
         _apply_latest_intraday_failure(payload)
+        _apply_latest_walkforward_block(payload)
     # Keep the date picker complete after selecting an archive day. Each
     # dated snapshot may contain only its own producer-local date list.
     payload["available_dates"] = list(surface.available_dates)
@@ -695,6 +698,47 @@ def snapshot_response(selected_date: str | None = None) -> dict[str, Any]:
             "freshness": _snapshot_component_freshness(snapshot, historical=historical),
         },
     }
+
+
+def _apply_latest_walkforward_block(payload: dict[str, Any]) -> None:
+    """Apply current production evidence to an in-memory current snapshot."""
+    root = Path(os.getenv("AQSP_RUNTIME_ROOT", "").strip() or _PROJECT_ROOT).expanduser()
+
+    def resolve(raw: str) -> Path:
+        path = Path(raw).expanduser()
+        return path if path.is_absolute() else root / path
+
+    gate_path = resolve(os.getenv("AQSP_WALKFORWARD_GATE_PATH", "").strip() or "data/walkforward_gate.json")
+    configured = (os.getenv("AQSP_WALKFORWARD_STATUS_TARGET", "").strip()
+                  or os.getenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", "").strip())
+    status_path = resolve(configured) if configured else gate_path.with_name("walkforward_production_status.json")
+    try:
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+        if not isinstance(status, dict):
+            raise ValueError("status is not an object")
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, UnicodeError):
+        reason = "生产回测状态不可读取或解析失败"
+    else:
+        try:
+            gate = json.loads(gate_path.read_text(encoding="utf-8"))
+            if not isinstance(gate, dict):
+                gate = {}
+        except (OSError, ValueError, UnicodeError):
+            gate = {}
+        if not production_status_blocks_gate(status, gate):
+            return
+        reason = "生产证据阻断: blocked_evidence"
+    recommendation_gate = payload.get("recommendation_gate")
+    if not isinstance(recommendation_gate, dict):
+        return
+    if recommendation_gate.get("recommendation_allowed") is True:
+        recommendation_gate["recommendation_allowed"] = False
+        recommendation_gate["status"] = "blocked_evidence"
+    reasons = recommendation_gate.get("reasons")
+    if isinstance(reasons, (list, tuple)) and reason not in reasons:
+        recommendation_gate["reasons"] = [*reasons, reason]
 
 
 def _apply_latest_intraday_failure(payload: dict[str, Any]) -> None:

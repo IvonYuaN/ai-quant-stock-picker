@@ -454,3 +454,48 @@ def test_aqsp_api_normalizes_legacy_shanghai_message_timestamp(
     assert response.json()["data"]["messages"][0]["published_at"] == (
         "2026-07-14T09:00:00+08:00"
     )
+
+
+def test_current_snapshot_applies_new_evidence_block_without_changing_saved_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import aqsp_bridge
+
+    current = _snapshot("2026-07-14", stale_after="2099-01-01T09:30:00+08:00")
+    historical = _snapshot("2026-07-10", stale_after="2026-07-11T09:30:00+08:00")
+    for item in (current, historical):
+        item["recommendation_gate"] = {
+            "recommendation_allowed": True, "status": "ready", "reasons": [],
+        }
+    _write_snapshot_files(tmp_path, current=current, historical=historical)
+    snapshot = tmp_path / "home_dashboard_snapshot.json"
+    original = snapshot.read_bytes()
+    gate = tmp_path / "gate.json"
+    gate.write_text(json.dumps({"run_date": "2026-07-14"}), encoding="utf-8")
+    status = tmp_path / "status.json"
+    status.write_text(json.dumps({"status": "blocked_evidence", "updated_at": "2026-07-14T12:00:00+08:00"}), encoding="utf-8")
+    monkeypatch.setenv("AQSP_RESEARCH_SURFACE_SNAPSHOT", str(snapshot))
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", str(gate))
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(status))
+    client = TestClient(app_module.app)
+
+    data = client.get(SNAPSHOT_ROUTE).json()["data"]
+    assert data["recommendation_gate"]["recommendation_allowed"] is False
+    assert "blocked_evidence" in str(data["recommendation_gate"]["reasons"])
+    assert data["candidates"][0]["score"] == 72.5
+    assert aqsp_bridge.snapshot_payload()["recommendation_gate"]["recommendation_allowed"] is False
+    old = client.get(SNAPSHOT_ROUTE, params={"date": "2026-07-10"}).json()["data"]
+    assert old["recommendation_gate"]["recommendation_allowed"] is True
+    assert snapshot.read_bytes() == original
+
+    status.write_text(json.dumps({"status": "blocked_evidence", "updated_at": "2026-07-13T12:00:00+08:00"}), encoding="utf-8")
+    assert client.get(SNAPSHOT_ROUTE).json()["data"]["recommendation_gate"]["recommendation_allowed"] is True
+    status.write_text("[]", encoding="utf-8")
+    assert client.get(SNAPSHOT_ROUTE).json()["data"]["recommendation_gate"]["recommendation_allowed"] is False
+    status.write_text("{bad", encoding="utf-8")
+    assert client.get(SNAPSHOT_ROUTE).json()["data"]["recommendation_gate"]["recommendation_allowed"] is False
+    current["recommendation_gate"] = {"recommendation_allowed": False, "status": "existing_block", "reasons": ["prior"]}
+    _write_snapshot_files(tmp_path, current=current, historical=historical)
+    blocked = client.get(SNAPSHOT_ROUTE).json()["data"]["recommendation_gate"]
+    assert blocked["status"] == "existing_block"
+    assert "prior" in blocked["reasons"]

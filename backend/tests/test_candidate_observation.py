@@ -928,3 +928,25 @@ def test_candidate_retains_adopted_plan_when_real_snapshot_close_metric_only_ref
     assert frozen['price'] == saved_watch['price']
     candidate['technical_metrics'][1]['value'] = '1.43x'
     assert resources.workspace('600000')['observation']['state'] == 'needs_review'
+
+
+def test_research_display_allows_explanation_but_not_new_entry(env):
+    client, data, _, calls = env
+    data['data']['recommendation_gate'] = {
+        'recommendation_allowed': True,
+        'status': 'research_display',
+        'reasons': ['research_display_override'],
+    }
+    value, result = analyze(env)
+    assert value['available'] is True
+    assert value['entry_blocked'] is True
+    assert value['new_entry_blocked'] is True
+    assert '仅供研究展示' in value['new_entry_block_reason']
+    assert result['summary']['focus_choice'] == 'defer'
+    assert all(call['entry_blocked'] for call in calls)
+    assert client.post('/api/candidate-observations/600000/adopt', json=adoption(value, result)).status_code == 409
+    response = client.post('/api/candidate-observations/600000/adopt', json=adoption(
+        value, result, choice='defer', action_index=None, comparator=None,
+    ))
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['observation']['state'] == 'deferred'

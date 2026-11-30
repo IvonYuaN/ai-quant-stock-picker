@@ -17160,3 +17160,101 @@ def test_dashboard_snapshot_without_stale_after_is_expired() -> None:
 
     assert dashboard._snapshot_is_expired(snapshot) is True
     assert dashboard._snapshot_is_expired(snapshot, historical=True) is False
+
+
+def _complete_static_gate(gate: dict) -> dict:
+    gate["effective_symbols"] = 5000
+    gate["stock_symbols"] = 5000
+    gate["backtest_assumptions"] = {
+        "uses_raw_prices": True, "uses_point_in_time_data": True,
+        "train_test_separated": True, "has_purge_window": True,
+        "includes_transaction_costs": True, "includes_slippage": True,
+        "excludes_not_executable": True, "cost_model": "fee+slippage from thresholds",
+    }
+    return gate
+
+
+def test_static_dashboard_requires_complete_production_gate_evidence(tmp_path, monkeypatch) -> None:
+    from aqsp.walkforward_gate import build_walkforward_gate_payload
+
+    gate = build_walkforward_gate_payload(
+        dsr=1.9, pbo=0.24, run_date=now_shanghai().date().isoformat(),
+        start="2023-01-01", end="2024-12-31", n_periods=12, n_variants=8,
+    )
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(tmp_path / "missing.json"))
+    assert not _gate_status_for_display(gate)[0]
+    _complete_static_gate(gate)
+    assert _gate_status_for_display(gate)[0]
+    del gate["effective_symbols"]
+    assert not _gate_status_for_display(gate)[0]
+    _complete_static_gate(gate)
+    del gate["backtest_assumptions"]
+    assert not _gate_status_for_display(gate)[0]
+    _complete_static_gate(gate)
+    del gate["cscv_reliable"]
+    assert not _gate_status_for_display(gate)[0]
+
+
+def test_static_dashboard_blocks_old_gate_when_status_is_blocked(tmp_path, monkeypatch) -> None:
+    from aqsp.walkforward_gate import build_walkforward_gate_payload
+
+    gate = tmp_path / "custom-gate.json"
+    status = tmp_path / "custom-status.json"
+    gate.write_text(json.dumps(_complete_static_gate(build_walkforward_gate_payload(
+        dsr=1.9, pbo=0.24, run_date=now_shanghai().date().isoformat(),
+        start="2023-01-01", end="2024-12-31", n_periods=12, n_variants=8,
+    ))), encoding="utf-8")
+    status.write_text(json.dumps({
+        "status": "blocked_evidence", "updated_at": now_shanghai().isoformat(),
+    }), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", str(gate))
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(status))
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(tmp_path / "ignored.json"))
+
+    page = render_dashboard([], [], "test")
+
+    assert "生产 gate 未放行" in page
+    assert "blocked_evidence" in page
+    assert "系统状态 <span>未放行</span>" in page
+    assert "双门验证" in page
+    assert page.count("blocked_evidence") >= 2
+    assert "生产 gate 已通过" not in page
+
+
+def test_static_dashboard_blocks_corrupt_status_but_accepts_missing(tmp_path, monkeypatch) -> None:
+    from aqsp.walkforward_gate import build_walkforward_gate_payload
+
+    gate = _complete_static_gate(build_walkforward_gate_payload(
+        dsr=1.9, pbo=0.24, run_date=now_shanghai().date().isoformat(),
+        start="2023-01-01", end="2024-12-31", n_periods=12, n_variants=8,
+    ))
+    status = tmp_path / "status.json"
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(status))
+    monkeypatch.delenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", raising=False)
+    assert _gate_status_for_display(gate)[0] is True
+    status.write_text("{bad", encoding="utf-8")
+    ok, detail = _gate_status_for_display(gate)
+    assert not ok
+    assert "状态" in detail
+    assert "DSR=" in detail
+    status.write_text("[]", encoding="utf-8")
+    assert not _gate_status_for_display(gate)[0]
+
+
+def test_static_dashboard_accepts_blocked_status_older_than_gate(tmp_path, monkeypatch) -> None:
+    from datetime import timedelta
+    from aqsp.walkforward_gate import build_walkforward_gate_payload
+
+    gate = _complete_static_gate(build_walkforward_gate_payload(
+        dsr=1.9, pbo=0.24, run_date=now_shanghai().date().isoformat(),
+        start="2023-01-01", end="2024-12-31", n_periods=12, n_variants=8,
+    ))
+    status = tmp_path / "status.json"
+    status.write_text(json.dumps({
+        "status": "blocked_evidence",
+        "updated_at": (now_shanghai() - timedelta(days=1)).isoformat(),
+    }), encoding="utf-8")
+    monkeypatch.delenv("AQSP_WALKFORWARD_STATUS_TARGET", raising=False)
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(status))
+    assert _gate_status_for_display(gate)[0] is True

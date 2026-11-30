@@ -14,6 +14,7 @@ import pytest
 
 from aqsp.core.errors import DataError
 from aqsp.core.time import latest_completed_trading_day
+from aqsp.walkforward_gate import build_walkforward_gate_payload
 from aqsp.news.catalysts import CatalystEvent, CatalystReport, serialize_catalyst_report
 from aqsp.web.home_snapshot import (
     load_home_dashboard_snapshot,
@@ -128,10 +129,22 @@ def _write_walkforward_artifacts(
     status_path.write_text(
         json.dumps({"status": status}, ensure_ascii=False), encoding="utf-8"
     )
-    gate_path.write_text(
-        json.dumps({"run_date": run_date, "both_pass": both_pass}),
-        encoding="utf-8",
+    payload = build_walkforward_gate_payload(
+        dsr=1.9, pbo=0.24, run_date=str(run_date), start="2023-01-01",
+        end="2024-12-31", n_periods=12, n_variants=8,
+        metadata={
+            "effective_symbols": 3200,
+            "production_gate_coverage": {"stock_symbols": 3200},
+            "backtest_assumptions": {
+                "uses_raw_prices": True, "uses_point_in_time_data": True,
+                "train_test_separated": True, "has_purge_window": True,
+                "includes_transaction_costs": True, "includes_slippage": True,
+                "excludes_not_executable": True, "cost_model": "fee+slippage",
+            },
+        },
     )
+    payload["both_pass"] = both_pass
+    gate_path.write_text(json.dumps(payload), encoding="utf-8")
 
 
 def test_walkforward_evidence_reads_completed_status_and_sidecar_in_shanghai(
@@ -3285,3 +3298,52 @@ def test_walkforward_evidence_prefers_status_target(monkeypatch, tmp_path) -> No
     assert write_home_snapshot._walkforward_evidence(
         evaluated_at=datetime(2026, 7, 19, 9, tzinfo=ZoneInfo("Asia/Shanghai"))
     ) == (False, None)
+
+
+@pytest.mark.parametrize(
+    "sidecar",
+    [
+        {"run_date": "2026-07-18", "both_pass": True},
+        {"run_date": "2026-07-18", "both_pass": True, "deflated_sharpe": -1.0, "pbo": 0.9},
+    ],
+)
+def test_walkforward_home_evidence_rejects_unverified_gate_payload(
+    tmp_path: Path, monkeypatch, sidecar: dict[str, object]
+) -> None:
+    _write_walkforward_artifacts(tmp_path)
+    (tmp_path / "walkforward_gate.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(tmp_path / "walkforward_production_status.json"))
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", str(tmp_path / "walkforward_gate.json"))
+    ok, _ = write_home_snapshot._walkforward_evidence(
+        evaluated_at=datetime(2026, 7, 19, tzinfo=ZoneInfo("Asia/Shanghai"))
+    )
+    assert not ok
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("deflated_sharpe", -1.0),
+        ("pbo", 0.9),
+        ("effective_symbols", 300),
+        ("backtest_assumptions", None),
+        ("backtest_assumptions", {"uses_point_in_time_data": False}),
+        ("n_variants", None),
+        ("cscv_reliable", None),
+        ("skip_pit_financials", True),
+    ],
+)
+def test_walkforward_home_evidence_requires_full_gate_evidence(
+    tmp_path: Path, monkeypatch, key: str, value: object
+) -> None:
+    _write_walkforward_artifacts(tmp_path)
+    gate_path = tmp_path / "walkforward_gate.json"
+    payload = json.loads(gate_path.read_text(encoding="utf-8"))
+    payload[key] = value
+    gate_path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(tmp_path / "walkforward_production_status.json"))
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", str(gate_path))
+    ok, _ = write_home_snapshot._walkforward_evidence(
+        evaluated_at=datetime(2026, 7, 19, tzinfo=ZoneInfo("Asia/Shanghai"))
+    )
+    assert not ok
