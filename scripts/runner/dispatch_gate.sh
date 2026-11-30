@@ -10,18 +10,18 @@ RUNNER_UNIT="${RUNNER_UNIT:-aqsp-gate-dispatched}"
 RUNNER_NODE_ID="${RUNNER_NODE_ID:-aqsp-runner}"
 SSH_TIMEOUT_SECONDS="${AQSP_DISPATCH_TIMEOUT_SECONDS:-90}"
 
-# 该入口只允许投递到已登记的重计算节点。第三个点位尚未完成登记，
-# 因此宁可拒绝，也不能把 gate 误投到最小在线服务机。
+# 该入口只允许投递到已登记的远程计算节点；本机 Mac 不作为自动 SSH runner。
+# 未登记的目标一律拒绝，避免把 gate 误投到最小在线服务机。
 if [ "$RUNNER_NODE_ID" != "aqsp-runner" ]; then
   echo "拒绝投递：未登记或非重计算节点 RUNNER_NODE_ID=${RUNNER_NODE_ID}" >&2
   exit 125
 fi
-case "$RUNNER_HOST" in
-  aqsp-server|root@aqsp-server|*aqsp-server*)
-    echo "拒绝投递：aqsp-server 是在线服务机，禁止运行重型 gate" >&2
-    exit 125
-    ;;
-esac
+# Bind node identity to the registered endpoint; an environment label alone is
+# not evidence that an arbitrary host is the compute node.
+if [ "$RUNNER_HOST" != "root@38.147.170.174" ] || [ "$RUNNER_PORT" != "31777" ]; then
+  echo "拒绝投递：SSH 目标与已登记的 aqsp-runner 不一致" >&2
+  exit 125
+fi
 case "$SSH_TIMEOUT_SECONDS" in
   ''|*[!0-9]*|0)
     echo "拒绝投递：AQSP_DISPATCH_TIMEOUT_SECONDS 必须是正整数" >&2

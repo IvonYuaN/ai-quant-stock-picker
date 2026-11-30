@@ -34,6 +34,8 @@ nodes:
 
   - id: aqsp-runner
     ssh_host: aqsp-runner
+    dispatch_ssh_destination: root@38.147.170.174
+    dispatch_ssh_port: 31777
     role: shared_compute
     capabilities:
       - offline_gate
@@ -47,7 +49,14 @@ nodes:
       tasks_max: 256
       runtime_max_seconds: 57600
 
-# 用户提到的第三个点位尚未登记。不得根据猜测创建 SSH 目标或调度任务。
+# 第三个操作点位是用户的本机 Mac。可用于开发、构建和手动离线研究；
+# 它不是常驻 SSH runner，不能自动投递长任务，直到补齐资源门禁和生命周期。
+local_workstation:
+  id: local-mac
+  role: development_workstation
+  automatic_heavy_dispatch: false
+
+# 未来新增远程计算节点时，必须补齐以下字段才允许调度。
 pending_registration:
   required_fields:
     - id

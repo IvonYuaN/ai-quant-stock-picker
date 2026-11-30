@@ -106,13 +106,13 @@ def test_emit_jobs_produces_cron_lines() -> None:
         "midday",
         "daily",
         "coldstart",
-        "walkforward-gate",
         "runner-sync",
         "news",
         "event-data",
         "monitor",
     ):
         assert any(action in ln for ln in lines), f"缺少 {action} 的 cron 行"
+    assert not any("walkforward-gate" in ln for ln in lines)
 
 
 def test_every_redirected_cron_log_dir_is_created_by_script() -> None:
