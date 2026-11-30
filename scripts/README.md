@@ -252,7 +252,7 @@ python3 analysis/ic_diagnosis.py --start-date 2024-01-01
 **用途**: Walk-forward 测试、回测、gate 控制
 
 **核心脚本**:
-- `run_production_walkforward_gate.py` - 生产环境 walk-forward gate
+- `run_production_walkforward_gate.py` - 生产环境 walk-forward gate；运行在扫描数据库前因 PIT、不可变输入身份和可完成预算尚未证实而阻断，dry-run 和状态修复仍可用。暂停自动断点续跑，旧检查点保留但不读取或覆盖，中断后需从头计算。
 - `run_dual_window_gate.py` - 双窗口 gate
 - `runner_fetch.sh` - 获取运行器状态
 - `runner_gate.sh` - Gate 控制

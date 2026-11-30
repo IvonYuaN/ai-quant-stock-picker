@@ -3464,3 +3464,45 @@ def test_known_unknown_cron_subcommands_cite_an_issue() -> None:
     """白名单每条都要注明归属 issue，否则无从追踪。"""
     bad = sorted(sub for sub, why in KNOWN_UNKNOWN_CRON_SUBCOMMANDS.items() if "#" not in why)
     assert not bad, f"以下白名单条目未注明归属 issue：{bad}"
+
+
+def test_check_before_live_uses_configured_blocked_production_status(tmp_path: Path, monkeypatch) -> None:
+    _prepare_ready_runtime(tmp_path)
+    monkeypatch.delenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", raising=False)
+    with (tmp_path / ".env").open("a", encoding="utf-8") as env:
+        env.write("AQSP_WALKFORWARD_PRODUCTION_STATUS=custom/status.json\n")
+    _write_json(tmp_path / "custom/status.json", {
+        "status": "blocked_evidence", "updated_at": "2026-06-11T01:00:00+08:00"
+    })
+    findings = check_before_live(root=tmp_path, today=date(2026, 6, 12))
+    gate = next(item for item in findings if item.gate == "walkforward_gate")
+    assert not gate.ok
+    assert "blocked_evidence" in gate.detail
+
+
+def test_check_before_live_blocks_corrupt_or_non_object_production_status(tmp_path: Path) -> None:
+    _prepare_ready_runtime(tmp_path)
+    status = tmp_path / "data/walkforward_production_status.json"
+    def finding():
+        return next(
+            item for item in check_before_live(root=tmp_path, today=date(2026, 6, 12))
+            if item.gate == "walkforward_gate"
+        )
+    assert finding().ok
+    for content in ("{broken", "[]", "null"):
+        status.write_text(content, encoding="utf-8")
+        assert not finding().ok
+
+
+def test_check_before_live_status_target_takes_precedence(tmp_path: Path, monkeypatch) -> None:
+    _prepare_ready_runtime(tmp_path)
+    configured = tmp_path / "configured.json"
+    target = tmp_path / "target.json"
+    _write_json(configured, {"status": "completed"})
+    _write_json(target, {"status": "blocked_evidence", "updated_at": "2026-06-11T01:00:00+08:00"})
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(configured))
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(target))
+    findings = check_before_live(root=tmp_path, today=date(2026, 6, 12))
+    gate = next(item for item in findings if item.gate == "walkforward_gate")
+    assert not gate.ok
+    assert "blocked_evidence" in gate.detail

@@ -31,6 +31,7 @@ from aqsp.walkforward_gate import (
 WALKFORWARD_BLOCKED_STATUSES: frozenset[str] = frozenset(
     {
         "blocked_resources",
+        "blocked_evidence",
         "blocked_db",
         "blocked_cutoff",
         "blocked_coverage",

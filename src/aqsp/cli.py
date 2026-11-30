@@ -138,6 +138,7 @@ from aqsp.walkforward_gate import (
     MIN_PRODUCTION_GATE_COVERAGE_RATIO,
     WalkForwardGateValidation,
     build_walkforward_gate_payload,
+    production_status_blocks_gate,
     validate_walkforward_gate_payload,
     validate_walkforward_market_coverage,
 )
@@ -4442,6 +4443,7 @@ def _check_notification_gate(
     cold_start_days: int,
     gate_path: str = "",
     validation_date: date | None = None,
+    status_path: str = "",
 ) -> tuple[bool, list[str]]:
     """宪法 §1.3 #12/#14：返回 (是否放行, 未达原因列表)。
 
@@ -4477,6 +4479,22 @@ def _check_notification_gate(
         reasons.append("双门 sidecar 解析失败: JSON 顶层不是对象")
         return False, reasons
 
+    configured_status = status_path or str(
+        os.getenv("AQSP_WALKFORWARD_STATUS_TARGET", "")
+        or os.getenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", "")
+        or ""
+    ).strip()
+    status_file = (
+        Path(_resolve_runtime_state_path(configured_status))
+        if configured_status
+        else p.with_name("walkforward_production_status.json")
+    )
+    status, status_error = _read_walkforward_production_status(status_file)
+    if status_error:
+        reasons.append(status_error)
+    elif production_status_blocks_gate(status, gate):
+        reasons.append(f"生产证据阻断: blocked_evidence（{status_file}）")
+
     validation = validate_walkforward_gate_payload(
         gate,
         today=validation_date or today_shanghai(),
@@ -4487,6 +4505,19 @@ def _check_notification_gate(
     reasons.extend(_notification_gate_market_coverage_reasons(gate))
 
     return len(reasons) == 0, reasons
+
+
+def _read_walkforward_production_status(path: Path) -> tuple[dict[str, Any], str]:
+    """缺失兼容历史 gate；存在但不可读或格式错误必须阻断。"""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, ""
+    except (OSError, ValueError, UnicodeError):
+        return {}, f"生产状态不可读取或解析失败（{path}）"
+    if not isinstance(payload, dict):
+        return {}, f"生产状态 JSON 顶层不是对象（{path}）"
+    return payload, ""
 
 
 def _notification_gate_market_coverage_reasons(gate: dict[str, Any]) -> list[str]:

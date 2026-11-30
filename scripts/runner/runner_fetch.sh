@@ -10,7 +10,7 @@
 #   MAX_AGE_HOURS=48 bash scripts/runner_fetch.sh
 #
 # 退出码契约（cron / 监控据此区分「没跑」与「跑了没结果」）：
-#   0  成功：RESULT_READY 新鲜 且 gate sidecar 存在 → 落 runner.* 前缀
+#   0  成功：状态 completed、RESULT_READY 新鲜且 gate sidecar 存在 → 落 runner.* 前缀
 #   1  环境错误：连不上 runner（网络 / 主机密钥 / 公钥）
 #   2  跳过：runner 因业务负载让位，本轮根本没跑（skip.log 有本轮记录）
 #   3  跑了没结果：status=timeout/failed/error/running，无 gate 产物
@@ -143,7 +143,7 @@ log "  gate sidecar    : present=${GATE_PRESENT} age=${GATE_AGE:-—}h"
 log "  本轮 status     : ${STATUS_VALUE:-（无状态文件）} / ${STATUS_DETAIL:-—}（状态文件 ${STATUS_AGE_MIN:-—} 分钟未更新）"
 [ -n "${SKIP_TAIL:-}" ] && log "  skip.log 末行   : ${SKIP_TAIL}"
 
-# ── 2) 判定：RESULT_READY 是唯一新鲜度证据 ──────────────────────────────────────
+# ── 2) 判定：完成状态与 RESULT_READY 缺一不可 ──────────────────────────────────────
 verdict=""
 exit_code=""
 reason=""
@@ -154,7 +154,13 @@ is_fresh() {  # RESULT_READY 存在且年龄 ≤ MAX_AGE_HOURS
   [ "$READY_AGE" -le "$MAX_AGE_HOURS" ]
 }
 
-if [ "$GATE_PRESENT" = "1" ] && is_fresh; then
+if [ "$STATUS_VALUE" = "blocked_evidence" ]; then
+  verdict="BLOCKED"; exit_code="$EXIT_NO_RESULT"
+  reason="本轮证据不足，旧 READY 和 sidecar 不代表新结果：${STATUS_DETAIL:-blocked_evidence}"
+elif [ "$GATE_PRESENT" = "1" ] && is_fresh && [ "$STATUS_VALUE" != "completed" ]; then
+  verdict="NO_RESULT"; exit_code="$EXIT_NO_RESULT"
+  reason="本轮状态不是 completed（${STATUS_VALUE:-缺失}）；旧 READY 和 sidecar 不代表新结果"
+elif [ "$GATE_PRESENT" = "1" ] && is_fresh; then
   verdict="FRESH"; exit_code="$EXIT_OK"
   reason="RESULT_READY 新鲜（${READY_AGE}h ≤ ${MAX_AGE_HOURS}h）且 gate sidecar 存在"
 elif [ "$GATE_PRESENT" = "1" ]; then
@@ -209,11 +215,51 @@ fi
 # ── 3) 执行拉取 ────────────────────────────────────────────────────────────────
 # 状态文件**无论判定如何都回传**：它是 prod 区分「超时 / 没跑 / 成功」的唯一证据。
 mkdir -p "$GATE_DIR"
+STATUS_TARGET="${AQSP_WALKFORWARD_STATUS_TARGET:-${AQSP_WALKFORWARD_PRODUCTION_STATUS:-${GATE_TARGET%/*}/walkforward_production_status.json}}"
 if [ "$STATUS_PRESENT" = "1" ]; then
-  rsync -a -e "$RSYNC_SSH" \
-    "$RUNNER_HOST:$RUNNER_ROOT/gate_run/walkforward_production_status.json" \
-    "$GATE_DIR/runner.walkforward_production_status.json"
+  fetched_status="$GATE_DIR/.runner.status.$$"
+  if ! rsync -a -e "$RSYNC_SSH" \
+    "$RUNNER_HOST:$RUNNER_ROOT/gate_run/walkforward_production_status.json" "$fetched_status"; then
+    rm -f "$fetched_status"
+    log "状态拉取失败，拒绝提升旧 gate"
+    write_result error "$EXIT_ENV" STATUS_ERROR "状态拉取失败，未提升 sidecar"
+    exit "$EXIT_ENV"
+  fi
+  if ! fetched_value="$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert isinstance(p,dict); s=p.get("status"); assert isinstance(s,str) and s; print(s)' "$fetched_status" 2>/dev/null)"; then
+    rm -f "$fetched_status"
+    log "状态文件无效，拒绝提升旧 gate"
+    write_result missing "$EXIT_NO_RESULT" STATUS_ERROR "状态文件无效，未提升 sidecar"
+    exit "$EXIT_NO_RESULT"
+  fi
+  mv "$fetched_status" "$GATE_DIR/runner.walkforward_production_status.json"
+  if [ "$fetched_value" != "$STATUS_VALUE" ]; then
+    log "状态在探测和拉取之间发生变化，拒绝提升旧 gate"
+    # A newly observed block is safe to propagate even if the probe was older.
+    if [ "$fetched_value" = "blocked_evidence" ]; then
+      mkdir -p "$(dirname "$STATUS_TARGET")"
+      tmp_status="${STATUS_TARGET}.tmp.$$"
+      cp "$GATE_DIR/runner.walkforward_production_status.json" "$tmp_status"
+      mv "$tmp_status" "$STATUS_TARGET"
+    fi
+    write_result missing "$EXIT_NO_RESULT" STATUS_CHANGED "状态变化，未提升 sidecar"
+    exit "$EXIT_NO_RESULT"
+  fi
+  if [ "$verdict" = "FRESH" ] && [ "$fetched_value" != "completed" ]; then
+    write_result missing "$EXIT_NO_RESULT" STATUS_ERROR "状态未完成，未提升 sidecar"
+    exit "$EXIT_NO_RESULT"
+  fi
+  if [ "$fetched_value" = "blocked_evidence" ]; then
+    mkdir -p "$(dirname "$STATUS_TARGET")"
+    tmp_status="${STATUS_TARGET}.tmp.$$"
+    cp "$GATE_DIR/runner.walkforward_production_status.json" "$tmp_status"
+    mv "$tmp_status" "$STATUS_TARGET"
+    log "已同步证据阻断状态；保留的 sidecar 是旧结果"
+  fi
   log "已拉取状态文件 → $GATE_DIR/runner.walkforward_production_status.json"
+elif [ "$verdict" = "FRESH" ]; then
+  log "缺少运行状态，拒绝提升旧 gate"
+  write_result missing "$EXIT_NO_RESULT" STATUS_MISSING "缺少运行状态，未提升 sidecar"
+  exit "$EXIT_NO_RESULT"
 fi
 
 if [ "$verdict" = "FRESH" ]; then
@@ -274,7 +320,6 @@ if [ "$verdict" = "FRESH" ]; then
   # 修复：gate 提升成功（promote_rc==0）即代表这一跑真实有效，把 runner 回传的
   # status 一起提升到监控 status_path；gate 未过门（promote_rc!=0）则不更动 status，
   # 避免「status 说本周完成、gate 却仍是旧版」的错位。
-  STATUS_TARGET="${AQSP_WALKFORWARD_STATUS_TARGET:-${GATE_TARGET%/*}/walkforward_production_status.json}"
   if [ "$promote_rc" -eq 0 ] && [ -f "$GATE_DIR/runner.walkforward_production_status.json" ]; then
     mkdir -p "$(dirname "$STATUS_TARGET")"
     tmp_status="${STATUS_TARGET}.tmp.$$"

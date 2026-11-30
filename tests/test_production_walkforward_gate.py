@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from scripts.run_production_walkforward_gate import (
     CoverageSummary,
     annotate_production_gate_metadata,
@@ -22,6 +24,14 @@ from scripts.run_production_walkforward_gate import (
     warn_if_report_path_not_writable,
     write_minimal_pbo_diagnostics,
 )
+
+
+@pytest.fixture
+def assume_formal_gate_ready_for_downstream_tests(monkeypatch) -> None:
+    """Exercise downstream behavior with the readiness guard explicitly isolated."""
+    import scripts.run_production_walkforward_gate as gate
+
+    monkeypatch.setattr(gate, "_formal_gate_readiness_issue", lambda: "")
 
 
 def test_terminate_process_group_kills_only_verified_group(monkeypatch) -> None:
@@ -123,6 +133,33 @@ def test_main_blocks_child_walkforward_on_low_memory_host(
     assert "bounded streaming workflow was disabled" in output
     assert payload["status"] == "blocked_resources"
     assert "bounded streaming workflow was disabled" in payload["detail"]
+
+
+@pytest.mark.parametrize("extra_args", [[], ["--experiment"]])
+def test_formal_gate_blocks_before_database_scan_or_child(
+    tmp_path: Path, monkeypatch, capsys, extra_args: list[str]
+) -> None:
+    import scripts.run_production_walkforward_gate as gate
+
+    status_path = tmp_path / "status.json"
+    monkeypatch.setattr(gate, "_total_memory_gib", lambda: 8.0)
+    for name in ("_raw_sqlite_has_daily_table", "inspect_raw_coverage_with_symbols", "_execute_child_walkforward"):
+        monkeypatch.setattr(
+            gate, name, lambda *a, **kw: (_ for _ in ()).throw(AssertionError("unexpected scan or child"))
+        )
+    monkeypatch.setattr(
+        sys, "argv", ["run_production_walkforward_gate.py", "--db", str(tmp_path / "raw.db"),
+                      "--status-path", str(status_path), "--lock-path", str(tmp_path / "lock")]
+        + extra_args
+    )
+
+    assert gate.main() == 2
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["status"] == "blocked_evidence"
+    assert "PIT" in status["detail"]
+    assert "immutable input identity" in status["detail"]
+    assert "runtime budget" in status["detail"]
+    assert "BLOCK" in capsys.readouterr().out
 
 
 def test_low_memory_guard_blocks_when_memory_detection_is_unavailable(
@@ -636,6 +673,32 @@ def test_build_walkforward_command_uses_full_market_raw_gate() -> None:
     assert "/tmp/symbols.txt" in command
 
 
+def test_production_command_preserves_old_checkpoints_without_resuming(tmp_path: Path) -> None:
+    class Args:
+        start = "2018-01-01"
+        end = "2024-12-31"
+        grid_profile = "stable"
+        report = str(tmp_path / "prod.md")
+        gate_path = str(tmp_path / "prod_gate.json")
+        cache_path = str(tmp_path / "prod.db")
+        log = str(tmp_path / "prod.log")
+        symbols_file = ""
+
+    old = tmp_path / "prod_gate_resume_2018-01-01_2024-12-31.jsonl"
+    old_variant = Path(f"{old}.WF-001")
+    old.write_bytes(b"old unverified base checkpoint\n")
+    old_variant.write_bytes(b"old unverified variant checkpoint\n")
+
+    command = build_walkforward_command(Args())
+
+    assert "--streaming" in command
+    assert "--resume-checkpoint" not in command
+    assert str(old) not in command
+    assert str(old_variant) not in command
+    assert old.read_bytes() == b"old unverified base checkpoint\n"
+    assert old_variant.read_bytes() == b"old unverified variant checkpoint\n"
+
+
 def test_build_walkforward_command_passes_net_fees_only_when_requested() -> None:
     """--net-fees 仅在显式要求时透传（#199 成本口径对照；默认仍是 legacy）。"""
 
@@ -660,6 +723,7 @@ def test_build_walkforward_command_passes_net_fees_only_when_requested() -> None
     assert "--net-fees" in build_walkforward_command(ArgsNet())
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_sets_prefiltered_symbols_env(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -1255,6 +1319,7 @@ def test_repair_production_gate_metadata_returns_false_when_report_has_no_metada
     assert repaired is False
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_passes_raw_db_to_child_process(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -1350,6 +1415,7 @@ def test_production_walkforward_gate_passes_raw_db_to_child_process(
     assert stamped["effective_symbols"] == 3200
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_writes_minimal_diagnostic_after_child_failure(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -1413,6 +1479,7 @@ def test_production_walkforward_gate_writes_minimal_diagnostic_after_child_failu
     assert "### PBO 失败定位" in diagnostic_path.read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_passes_selected_symbols_file(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -1494,6 +1561,7 @@ def test_production_walkforward_gate_passes_selected_symbols_file(
     }
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_reuses_cached_symbols(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -1582,6 +1650,7 @@ def test_production_walkforward_gate_reuses_cached_symbols(
     assert gate.main() == 0
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_refreshes_symbols_cache(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -1651,6 +1720,7 @@ def test_production_walkforward_gate_refreshes_symbols_cache(
     assert payload["covered_symbols"] == ["600000", "000001", "300750"]
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_returns_timeout_code(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:
@@ -1721,7 +1791,7 @@ def test_compact_day_accepts_iso_and_compact_dates() -> None:
 
 
 def test_production_walkforward_gate_dry_run_writes_status(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, capsys
 ) -> None:
     import scripts.run_production_walkforward_gate as gate
 
@@ -1757,6 +1827,7 @@ def test_production_walkforward_gate_dry_run_writes_status(
     )
 
     assert gate.main() == 0
+    assert "interrupted runs restart from the beginning" in capsys.readouterr().out
     payload = json.loads(status_path.read_text(encoding="utf-8"))
     assert payload["status"] == "dry_run"
     assert payload["effective_symbols"] == 3200
@@ -2002,6 +2073,7 @@ def test_production_walkforward_gate_blocks_when_atomic_lock_is_active(
     assert payload["blocked_by_pid"] > 0
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_recycles_stale_atomic_lock(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -2061,6 +2133,7 @@ def test_production_walkforward_gate_recycles_stale_atomic_lock(
     assert not lock_path.exists()
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_blocked_coverage_writes_status(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -2103,6 +2176,7 @@ def test_production_walkforward_gate_blocked_coverage_writes_status(
     assert payload["coverage"]["covered_symbols"] == 300
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_writes_preparing_child_status_before_child_run(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -2166,6 +2240,7 @@ def test_production_walkforward_gate_writes_preparing_child_status_before_child_
     }
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_completed_writes_status(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -2219,6 +2294,7 @@ def test_production_walkforward_gate_completed_writes_status(
     assert payload["child_exit_code"] == 0
 
 
+@pytest.mark.usefixtures("assume_formal_gate_ready_for_downstream_tests")
 def test_production_walkforward_gate_timeout_writes_status(
     monkeypatch, tmp_path: Path
 ) -> None:

@@ -3273,3 +3273,15 @@ def test_snapshot_candidate_does_not_mint_indicator_basis_from_latest_source_met
     card = _candidate_with_original_technical_basis()
     candidate = write_home_snapshot._snapshot_candidate(card, selected_date="2026-07-11")
     assert candidate is not None and candidate.technical_basis is None
+
+
+def test_walkforward_evidence_prefers_status_target(monkeypatch, tmp_path) -> None:
+    _write_walkforward_artifacts(tmp_path)
+    target = tmp_path / "target.json"
+    target.write_text(json.dumps({"status": "blocked_evidence"}), encoding="utf-8")
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(target))
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(tmp_path / "walkforward_production_status.json"))
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", str(tmp_path / "walkforward_gate.json"))
+    assert write_home_snapshot._walkforward_evidence(
+        evaluated_at=datetime(2026, 7, 19, 9, tzinfo=ZoneInfo("Asia/Shanghai"))
+    ) == (False, None)

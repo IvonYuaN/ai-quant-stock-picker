@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Mapping, Sequence
 
 from aqsp.backtest.audit import audit_backtest_assumptions
+from aqsp.core.time import SHANGHAI_TZ
 
 
 MIN_DSR = 1.0
@@ -30,6 +31,22 @@ MIN_CONSISTENT_WINDOWS = 2
 # "unknown"，就会与真实存在的版本号 "unknown" 混淆，且掩盖「gate 未记录版本」
 # 这一事实。生产 data/walkforward_gate.json 当前即无 thresholds_version 字段。
 UNKNOWN_THRESHOLDS_VERSION = "unknown"
+
+
+def production_status_blocks_gate(
+    status: Mapping[str, object], gate: Mapping[str, object]
+) -> bool:
+    """较新或无法确定先后的证据阻断状态覆盖旧 gate。"""
+    if status.get("status") != "blocked_evidence":
+        return False
+    try:
+        updated = datetime.fromisoformat(str(status["updated_at"]))
+        if updated.utcoffset() is None:
+            return True
+        run_date = date.fromisoformat(str(gate["run_date"]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return True
+    return updated.astimezone(SHANGHAI_TZ).date() >= run_date
 
 
 def display_thresholds_version(value: str | None) -> str:

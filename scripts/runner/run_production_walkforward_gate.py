@@ -1534,15 +1534,9 @@ def build_walkforward_command(args: argparse.Namespace) -> list[str]:
             "--stream-batch-size",
             str(getattr(args, "stream_batch_size", DEFAULT_STREAM_BATCH_SIZE)),
         ]
-        # 断点续跑：检查点路径按收敛后的 start/end 派生 → 同一周重跑自动续跑，
-        # 新一周（窗口日期变了）自动用新文件，不会误跳上周已完成期。
-        # cli 内部再按 grid variant_id 加后缀，避免多变体跨窗口误跳。
-        if getattr(args, "start", "") and getattr(args, "end", ""):
-            resume_ckpt = (
-                os.path.splitext(args.gate_path)[0]
-                + f"_resume_{args.start}_{args.end}.jsonl"
-            )
-            command.extend(["--resume-checkpoint", resume_ckpt])
+        # Date-only checkpoint names do not identify the data, code, thresholds
+        # or universe. Do not reuse them for a production gate: interruption
+        # requires a fresh run until a verified snapshot identity is available.
     return command
 
 
@@ -2056,9 +2050,20 @@ def repair_production_gate_metadata(
     return True
 
 
+def _formal_gate_readiness_issue() -> str:
+    return (
+        "formal gate blocked: PIT availability and historical versions, "
+        "immutable input identity and a feasible runtime budget are unverified"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repair-only", action="store_true")
+    parser.add_argument(
+        "--preflight-only", action="store_true",
+        help="check whether a formal production run may start without scanning the database",
+    )
     parser.add_argument("--db", type=Path, default=DEFAULT_RAW_DB)
     parser.add_argument("--start", default="")
     parser.add_argument("--end", default="")
@@ -2303,6 +2308,25 @@ def main() -> int:
         print("production gate metadata unchanged")
         return 1
 
+    detail = _formal_gate_readiness_issue() if not args.dry_run else ""
+    if detail:
+        lock_path = _lock_path(args.lock_path)
+        lock_acquired, lock_detail = _acquire_production_lock(lock_path)
+        if not lock_acquired:
+            _write_blocked_running_status(status_path, payload=active_payload, detail=lock_detail)
+            print(f"BLOCK: {lock_detail}")
+            return 2
+        try:
+            _write_preflight_status(
+                status_path, args=args, status="blocked_evidence", detail=detail
+            )
+        finally:
+            _release_production_lock(lock_path)
+        print(f"BLOCK: {detail}")
+        return 2
+    if args.preflight_only:
+        return 0
+
     _write_preflight_status(
         status_path,
         args=args,
@@ -2507,6 +2531,12 @@ def main() -> int:
             f"need {args.min_symbols}, got {len(covered_symbols)}."
         )
         return 2
+
+    if not args.no_streaming:
+        print(
+            "production gate checkpoint resume disabled: interrupted runs restart "
+            "from the beginning until data and configuration identity is verified"
+        )
 
     if args.dry_run:
         command = build_walkforward_command(args)

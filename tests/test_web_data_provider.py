@@ -825,6 +825,18 @@ def test_dashboard_data_provider_walkforward_line_explains_resource_blocker() ->
     )
 
 
+def test_dashboard_data_provider_explains_gate_evidence_blocker() -> None:
+    from aqsp.web.data_provider import DashboardDataProvider
+
+    line = DashboardDataProvider._walkforward_runtime_line_from_state(
+        {"status": "blocked_evidence", "updated_at": "2026-07-09T12:20:00+08:00"},
+        {"both_pass": False, "data_end": "2024-12-31"},
+    )
+    assert "证据与运行预算未就绪" in line
+    assert "需核验 PIT、数据快照身份与运行预算" in line
+    assert "沿用既有 gate sidecar" in line
+
+
 def test_dashboard_data_provider_walkforward_line_marks_active_guard_as_existing_sidecar() -> (
     None
 ):

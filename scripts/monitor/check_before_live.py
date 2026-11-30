@@ -23,7 +23,11 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from aqsp.core.time import SHANGHAI_TZ, get_previous_trading_day, today_shanghai
-from aqsp.cli import WALKFORWARD_GATE_PATH, _check_notification_gate
+from aqsp.cli import (
+    WALKFORWARD_GATE_PATH,
+    _check_notification_gate,
+    _read_walkforward_production_status,
+)
 from aqsp.ledger.runtime import (
     collect_simulated_signal_dates,
     count_independent_signal_days,
@@ -36,6 +40,7 @@ from aqsp.utils.env import read_env_value
 from aqsp.walkforward_gate import (
     MAX_GATE_AGE_DAYS,
     MIN_PRODUCTION_GATE_SYMBOLS,
+    production_status_blocks_gate,
     validate_walkforward_gate_payload,
     validate_walkforward_market_coverage,
 )
@@ -261,6 +266,15 @@ def check_before_live(
         _read_env_assignment(env_path, "AQSP_WALKFORWARD_GATE_PATH")
         or "data/walkforward_gate.json",
     )
+    status_value = (
+        _read_env_assignment(env_path, "AQSP_WALKFORWARD_STATUS_TARGET")
+        or _read_env_assignment(env_path, "AQSP_WALKFORWARD_PRODUCTION_STATUS")
+    )
+    status_path = (
+        _normalize_runtime_path(root, status_value)
+        if status_value
+        else gate_path.with_name("walkforward_production_status.json")
+    )
     ledger_path = ledger_path or _normalize_runtime_path(
         root,
         _read_env_assignment(env_path, "AQSP_LEDGER") or "data/predictions.jsonl",
@@ -277,7 +291,7 @@ def check_before_live(
     )
 
     findings: list[ReadinessFinding] = []
-    findings.append(_check_walkforward_gate(gate_path, today))
+    findings.append(_check_walkforward_gate(gate_path, today, status_path))
     findings.append(_check_walkforward_price_mode(root, gate_path))
     findings.append(
         _check_walkforward_market_coverage(
@@ -335,7 +349,9 @@ def check_before_live(
     return findings
 
 
-def _check_walkforward_gate(path: Path, today: date) -> ReadinessFinding:
+def _check_walkforward_gate(
+    path: Path, today: date, status_path: Path | None = None
+) -> ReadinessFinding:
     gate = _read_json(path)
     if not gate:
         return ReadinessFinding(
@@ -350,8 +366,14 @@ def _check_walkforward_gate(path: Path, today: date) -> ReadinessFinding:
         max_age_days=MAX_GATE_AGE_DAYS,
     )
     detail = validation.detail
-    status_path = path.with_name("walkforward_production_status.json")
-    status_payload = _read_json(status_path)
+    status_path = status_path or path.with_name("walkforward_production_status.json")
+    status_payload, status_error = _read_walkforward_production_status(status_path)
+    if status_error:
+        return ReadinessFinding("walkforward_gate", False, status_error)
+    if production_status_blocks_gate(status_payload, gate):
+        return ReadinessFinding(
+            "walkforward_gate", False, f"production_status: blocked_evidence ({status_path})"
+        )
     if not validation.ok and status_payload:
         status_db_path = str(status_payload.get("db_path") or "").strip()
         if _looks_like_ephemeral_test_path(status_db_path):
@@ -1202,10 +1224,15 @@ def _check_gate_cold_start_alignment(
         (_read_env_assignment(env_path, "AQSP_WALKFORWARD_GATE_PATH"))
         or WALKFORWARD_GATE_PATH,
     )
+    status_value = (
+        _read_env_assignment(env_path, "AQSP_WALKFORWARD_STATUS_TARGET")
+        or _read_env_assignment(env_path, "AQSP_WALKFORWARD_PRODUCTION_STATUS")
+    )
     gate_ok, gate_reasons = _check_notification_gate(
         cold_start_days=signal_days,
         gate_path=str(gate_path),
         validation_date=today,
+        status_path=str(_normalize_runtime_path(root, status_value)) if status_value else "",
     )
     expected_fingerprint = gate_reason_fingerprint(gate_reasons) if gate_reasons else ""
     payload = _read_json(gate_state_path)

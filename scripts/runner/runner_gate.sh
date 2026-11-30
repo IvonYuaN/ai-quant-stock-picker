@@ -156,6 +156,14 @@ export PREFILTERED_SYMBOLS=1
 export AQSP_SQLITE_ALLOW_EMPTY_SYMBOLS=1
 
 log "release sha = $(cat "$RUNNER_ROOT/RELEASE_SHA" 2>/dev/null || echo unknown)"
+# Formal gate readiness is checked before integrity_check / COUNT(*) so a
+# blocked scheduled run does not scan the shared host's historical database.
+"$PY" "$RELEASE/scripts/run_production_walkforward_gate.py" \
+  --preflight-only --db "$DATA" --min-memory-gib "$MIN_MEMORY_GIB" \
+  --status-path "$OUT/walkforward_production_status.json" \
+  --gate-path "$OUT/walkforward_gate.json" --report "$OUT/report.md" \
+  --cache-path "$OUT/walkforward_raw_production_cache.db" --log "$OUT/run.log" \
+  --lock-path "$OUT/walkforward-production.lock"
 $PY - "$DATA" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True)
