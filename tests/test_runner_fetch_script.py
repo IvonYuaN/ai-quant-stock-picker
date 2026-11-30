@@ -20,6 +20,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = PROJECT_ROOT / "scripts" / "runner_fetch.sh"
 
 
+def test_runner_fetch_resolves_promoter_from_release_root() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert 'dirname "${BASH_SOURCE[0]}")/../..' in text
+    assert '"$LOCAL_RELEASE/scripts/runner/promote_gate_sidecar.py"' in text
+    assert '"$LOCAL_RELEASE/scripts/promote_gate_sidecar.py"' not in text
+
+
 _FAKE_SSH = """#!/usr/bin/env bash
 # 回放远端 probe 事实；参数与 stdin 都忽略（stdin 要 drain，否则写端 SIGPIPE）
 if [ "${FAKE_SSH_FAIL:-0}" = "1" ]; then

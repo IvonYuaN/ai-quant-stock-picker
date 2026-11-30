@@ -246,10 +246,13 @@ if [ "$verdict" = "FRESH" ]; then
   # 详见 scripts/promote_gate_sidecar.py。AQSP_FETCH_PROMOTE=0 可关闭。
   promote_rc=1  # 默认「未提升」；gate 提升成功才置 0（供下面状态文件同步判断）
   if [ "$PROMOTE_ENABLED" = "1" ] && [ -f "$GATE_DIR/runner.walkforward_gate.json" ]; then
-    LOCAL_RELEASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    # This script lives in scripts/runner/, so the release root is two levels
+    # up.  Resolving only one level produced scripts/scripts/... and silently
+    # left the previous production sidecar active after a fresh runner run.
+    LOCAL_RELEASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
     set +e
     PYTHONPATH="$LOCAL_RELEASE/src:$LOCAL_RELEASE" "$PROMOTE_PY" \
-      "$LOCAL_RELEASE/scripts/promote_gate_sidecar.py" \
+      "$LOCAL_RELEASE/scripts/runner/promote_gate_sidecar.py" \
       --fetched "$GATE_DIR/runner.walkforward_gate.json" \
       --target "$GATE_TARGET" \
       --archive-dir "$GATE_DIR/archived" \
