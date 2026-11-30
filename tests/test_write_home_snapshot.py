@@ -693,6 +693,28 @@ def test_walkforward_evidence_rejects_old_or_invalid_sidecar(
     ) == (False, None)
 
 
+def test_walkforward_evidence_rejects_skip_pit_even_when_both_pass_is_true(
+    monkeypatch, tmp_path
+) -> None:
+    _write_walkforward_artifacts(tmp_path)
+    gate_path = tmp_path / "walkforward_gate.json"
+    gate_path.write_text(
+        json.dumps(
+            {"run_date": "2026-07-18", "both_pass": True, "skip_pit_financials": True}
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(
+        "AQSP_WALKFORWARD_PRODUCTION_STATUS",
+        str(tmp_path / "walkforward_production_status.json"),
+    )
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", str(gate_path))
+
+    assert write_home_snapshot._walkforward_evidence(
+        evaluated_at=datetime(2026, 7, 19, tzinfo=ZoneInfo("Asia/Shanghai"))
+    ) == (False, None)
+
+
 class _Provider:
     def __init__(self, debate_symbol: str = "600003") -> None:
         self.digest_calls: list[tuple[str, str]] = []

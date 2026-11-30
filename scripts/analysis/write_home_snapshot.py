@@ -1951,6 +1951,10 @@ def _walkforward_evidence(*, evaluated_at: datetime) -> tuple[bool, datetime | N
         return False, None
     if sidecar.get("both_pass") is not True:
         return False, None
+    # streaming gate 为控制内存会跳过 PIT 财务；这类结果只能作为观察证据，
+    # 即使 sidecar 的判定字段被错误标成通过，也不得解锁首页推荐。
+    if sidecar.get("skip_pit_financials") is True:
+        return False, None
 
     evaluated_shanghai = to_shanghai(evaluated_at)
     age_days = (evaluated_shanghai.date() - run_date).days
