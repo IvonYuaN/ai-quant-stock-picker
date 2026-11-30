@@ -199,6 +199,11 @@ RPS 相对强度、放量突破、均线缩量回踩、碗口反弹、低波趋�
 **runner（`aqsp-runner` crontab，SSH 31777）**
 - IC 诊断：`0 2 * * 1-5`（UTC）= 北京 10:00 工作日 → `ic_diagnosis_runner.sh`（PR #228）。
 - 重计算（5y gate / T3 等）：按需由你在本机触发，跑批放 runner。
+- 生产 gate：`runner_gate.sh` 是唯一执行入口，带节点身份、负载让位和 systemd 资源封顶。
+
+**prod 的 gate 入口约束**
+- `scripts/runner/dispatch_gate.sh` 只通过 SSH 向 runner 投递 transient service。
+- prod 不加载 gate 数据库、不启动本地 walk-forward；前端/在线节点只保留轻量服务和结果回流。
 
 **本机 Mac（launchd `scripts/launchd/*.plist`）**
 - `com.aqsp.morning.plist` / `com.aqsp.daily.plist` / `com.aqsp.closing.plist` 三套蓝图（对应盘中/收盘/监控）。

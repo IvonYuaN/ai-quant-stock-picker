@@ -71,9 +71,7 @@ emit_jobs() {
         echo '40 19 * * 1-5 /bin/bash '"${SCHEDULER_BIN}"' coldstart >> '"${CRON_LOG}"' 2>&1'
     fi
 
-    if [[ "${ENABLE_WALKFORWARD_GATE,,}" =~ ^(1|true|yes|on)$ ]]; then
-        echo '0 22 * * 6 /bin/bash '"${SCHEDULER_BIN}"' walkforward-gate >> '"${CRON_LOG}"' 2>&1'
-    fi
+    # gate 由 aqsp-runner 自己的 crontab 唯一执行；在线服务机不再排重型回测。
 
     if [[ "${ENABLE_RUNNER_SYNC,,}" =~ ^(1|true|yes|on)$ ]]; then
         # prod→runner 单向同步：**周六 00:30（北京时间）**。此时周五 18:00 daily 已落库

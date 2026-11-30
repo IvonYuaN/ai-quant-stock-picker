@@ -104,10 +104,12 @@ def test_emit_jobs_registers_runner_sync_weekly_before_gate() -> None:
     assert not [x for x in toggled if " runner-sync " in x]
     assert len(lines) == len(set(lines)), f"emit_jobs 输出了重复的 cron 行: {lines}"
 
-    # 新调度不得挤掉既有条目（fetchers 依赖的 event-data、周六 gate、18:00 daily）
+    # 新调度不得挤掉既有条目（fetchers 依赖的 event-data、18:00 daily）。
+    # 重型 gate 由 runner 自己的 crontab 唯一执行，prod 不再排这条任务。
     joined = "\n".join(lines)
     assert "20 8 * * 1-5 " in joined and "bt_task.sh event-data >> " in joined
-    assert "0 22 * * 6 " in joined and "0 18 * * 1-5 " in joined
+    assert "0 18 * * 1-5 " in joined
+    assert "0 22 * * 6 " not in joined
 
 
 def test_install_server_cron_declares_runner_sync_toggle_and_regex() -> None:
@@ -203,3 +205,11 @@ def test_lockup_producer_consumer_path_consistency(
     assert Path(LockupReleaseFilter().data_path) == Path(
         LockupSource()._default_cache_path()
     )
+
+
+def test_server_cron_does_not_schedule_heavy_gate() -> None:
+    script = (PROJECT_ROOT / "scripts" / "deploy" / "install_server_cron.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "walkforward-gate >>" not in script
+    assert "gate 由 aqsp-runner" in script

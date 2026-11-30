@@ -77,7 +77,7 @@ Recommended BT schedule (Asia/Shanghai):
   coldstart 19:40 Mon-Fri
   data-refresh 15:35 Mon-Fri; bounded raw daily data refresh
   variant-refresh 22:30 Mon-Fri; bounded isolated experiment refresh
-  walkforward-gate 22:00 Sat; controlled production evidence only, no threshold apply
+  walkforward-gate manual/legacy trigger; only dispatches to runner, never computes locally
   runner-sync 00:30 Sat; push prod code+data to compute node (30min before runner's Fri 17:00 UTC gate)
   monitor   every 15 min
   status    manual only
@@ -564,14 +564,9 @@ case "$ACTION" in
         export AQSP_NOTIFY="false"
         export AQSP_GATE_NOTIFY="${AQSP_WALKFORWARD_GATE_NOTIFY:-false}"
         sync_code_only
-        # run_production_walkforward_gate.py resolves its default "data/..." status
-        # path against PROJECT_ROOT, i.e. the immutable release dir, while
-        # monitoring reads ${AQSP_RUNTIME_DATA_ROOT}. Without this the fresh status
-        # was invisible and monitoring kept alerting on a months-old file.
-        # Passed before "${@:2}" so an explicit --status-path still wins.
-        run_python_script "${PROJECT_ROOT}/scripts/run_production_walkforward_gate.py" \
-            --status-path "${AQSP_WALKFORWARD_PRODUCTION_STATUS:-${RUNTIME_DATA_ROOT}/walkforward_production_status.json}" \
-            "${@:2}"
+        # 重型 gate 只能在 runner 执行。在线服务机只投递异步 transient service，
+        # 不在本机加载数据库、不等待回测，也不把前端节点当计算节点。
+        run_script "${PROJECT_ROOT}/scripts/runner/dispatch_gate.sh"
         ;;
     runner-sync)
         # prod→runner 单向同步（代码 + raw sqlite + gate 快照），周六盘后运行。

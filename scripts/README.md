@@ -256,6 +256,7 @@ python3 analysis/ic_diagnosis.py --start-date 2024-01-01
 - `run_dual_window_gate.py` - 双窗口 gate
 - `runner_fetch.sh` - 获取运行器状态
 - `runner_gate.sh` - Gate 控制
+- `dispatch_gate.sh` - 在线服务机向 runner 异步投递 gate；不在 prod 本地计算
 - `runner_sync.sh` - 同步运行器
 
 **恢复和管理**:

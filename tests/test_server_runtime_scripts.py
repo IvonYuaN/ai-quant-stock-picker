@@ -771,7 +771,7 @@ def test_bt_task_script_exposes_panel_safe_actions() -> None:
     assert "news      08:35 Mon-Fri trading days only; 09:05 Sat/Sun" in script
     assert "daily     18:00 Mon-Fri" in script
     assert "coldstart 19:40 Mon-Fri" in script
-    assert "walkforward-gate 22:00 Sat" in script
+    assert "walkforward-gate manual/legacy trigger" in script
     assert '"正常跳过/互斥保护"' in script
     assert "It is not a failed run." in script
     assert "is_market_trading_day" in script
@@ -1534,17 +1534,8 @@ def test_bt_task_exposes_walkforward_gate_as_controlled_action() -> None:
     assert "walkforward-gate" in script
     assert 'export AQSP_RUN_TASK_ID="walkforward_gate"' in script
     assert "AQSP_WALKFORWARD_GATE_NOTIFY:-false" in script
-    assert 'SYNC_TASK_SKIPPED="false"' in script
-    assert 'status" = "skipped_lock"' in script
-    assert "不写入完成标记" in script
-    # 该调用现跨行展开并显式注入 --status-path（PR #83 修复「状态落点」，
-    # 避免 gate 状态写错路径），故按组成要素断言而非整行字面量。
-    assert (
-        'run_python_script "${PROJECT_ROOT}/scripts/run_production_walkforward_gate.py"'
-        in script
-    )
-    assert "--status-path" in script
-    assert '"${@:2}"' in script
+    assert "scripts/runner/dispatch_gate.sh" in script
+    assert "run_production_walkforward_gate.py" not in script
 
 
 def test_intraday_bridge_marks_failed_attempt_without_blocking_midday_task() -> None:
