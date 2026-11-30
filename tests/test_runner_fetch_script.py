@@ -31,7 +31,10 @@ def test_runner_fetch_resolves_promoter_from_release_root() -> None:
 
 
 _FAKE_SSH = """#!/usr/bin/env bash
-# 回放远端 probe 事实；参数与 stdin 都忽略（stdin 要 drain，否则写端 SIGPIPE）
+# 回放 probe 之后远端 gate 消失或无法探测的情况。
+if [[ "$*" == *"test -f"*"/walkforward_gate.json"* ]] && [ "${FAKE_GATE_DISAPPEARED:-0}" = "1" ]; then
+  exit 1
+fi
 if [ "${FAKE_SSH_FAIL:-0}" = "1" ]; then
   echo "ssh: connect to host runner port 31777: Connection refused" >&2
   cat >/dev/null 2>&1 || true
@@ -69,6 +72,9 @@ _FAKE_RSYNC = """#!/usr/bin/env bash
 # 只创建目标文件，不真的传输；最后一个参数是目标路径
 for last in "$@"; do :; done
 mkdir -p "$(dirname "$last")"
+if [[ "$*" == *"/walkforward_gate.json"* ]] && [ "${FAKE_GATE_RSYNC_FAIL:-0}" = "1" ]; then
+  exit 1
+fi
 if [[ "$last" == *".runner.status."* ]]; then
   [ "${FAKE_RSYNC_FAIL:-0}" = "1" ] && exit 1
   printf '%s' "${FAKE_FETCHED_STATUS_JSON}" >"$last"
@@ -151,7 +157,8 @@ def _result_env(gate_dir: Path) -> dict[str, str]:
     return parsed
 
 
-def test_runner_fetch_accepts_fresh_result(tmp_path: Path) -> None:
+def test_runner_fetch_accepts_fresh_result(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AQSP_FETCH_PROMOTE", "0")
     result, gate_dir = _run(
         tmp_path,
         ready_present=1,
@@ -320,7 +327,8 @@ def test_runner_fetch_keeps_stale_status_when_gate_refused(tmp_path: Path) -> No
         gate_target=gate_target,
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode != 0, result.stderr
+    assert _result_env(gate_dir)["status"] != "ok"
     # 回传的副本仍在（留证），但监控 status_path 不得被写成这一跑的状态
     assert (gate_dir / "runner.walkforward_production_status.json").exists()
     assert not status_target.exists(), "gate 未过门时不应提升 status，否则与旧 gate 错位"
@@ -409,3 +417,55 @@ def test_runner_fetch_uses_configured_status_path_priority(tmp_path: Path, overr
     assert not gate.with_name("walkforward_production_status.json").exists()
     if override:
         assert not configured.exists()
+
+
+@pytest.mark.parametrize("failure", ["FAKE_GATE_DISAPPEARED", "FAKE_GATE_RSYNC_FAIL"])
+def test_runner_fetch_never_promotes_old_gate_when_current_download_fails(
+    tmp_path: Path, failure: str,
+) -> None:
+    prod = tmp_path / "prod"
+    prod.mkdir()
+    gate = prod / "walkforward_gate.json"
+    gate.write_text("previous production gate", encoding="utf-8")
+    status = prod / "walkforward_production_status.json"
+    status.write_text('{"status":"completed","run":"previous"}', encoding="utf-8")
+    gate_dir = tmp_path / "gate_run"
+    gate_dir.mkdir()
+    old_fetched = gate_dir / "runner.walkforward_gate.json"
+    old_fetched.write_text("previous fetched gate", encoding="utf-8")
+    promoter = _write_fake_promote(tmp_path, exit_code=0)
+    _, env = _fake_bin(
+        tmp_path, ready_present=1, gate_present=1, status_present=1,
+        status_value="completed", gate_target=str(gate), promote_py=str(promoter),
+    )
+    env[failure] = "1"
+    result = subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=env, cwd=PROJECT_ROOT)
+    assert result.returncode != 0
+    assert _result_env(gate_dir)["status"] != "ok"
+    assert not (gate_dir / "promote_result.txt").exists()
+    assert gate.read_text(encoding="utf-8") == "previous production gate"
+    assert status.read_text(encoding="utf-8") == '{"status":"completed","run":"previous"}'
+    assert old_fetched.read_text(encoding="utf-8") == "previous fetched gate"
+
+
+def test_runner_fetch_promoter_reads_current_staged_gate(tmp_path: Path) -> None:
+    gate_dir = tmp_path / "gate_run"
+    gate_dir.mkdir()
+    (gate_dir / "runner.walkforward_gate.json").write_text("old", encoding="utf-8")
+    promoter = tmp_path / "verify_promoter"
+    promoter.write_text(
+        '#!/usr/bin/env bash\n'
+        '[[ "$3" == *"/.runner-fetch."*"/walkforward_gate.json" ]] || exit 9\n'
+        '[[ "$(cat "$3")" == stub ]] || exit 10\n'
+        'echo verified-staged-gate\n',
+        encoding="utf-8",
+    )
+    promoter.chmod(0o755)
+    result, _ = _run(
+        tmp_path, ready_present=1, gate_present=1, status_present=1,
+        status_value="completed", promote_py=str(promoter),
+        gate_target=str(tmp_path / "prod" / "walkforward_gate.json"),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "verified-staged-gate" in (gate_dir / "promote_result.txt").read_text()
+    assert not list(gate_dir.glob(".runner-fetch.*"))

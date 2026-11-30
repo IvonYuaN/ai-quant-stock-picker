@@ -65,3 +65,7 @@ export const backtest_states_stats_is_not_a_gate = backtest.includes("不代表�
  */
 export const chart_does_not_hardcode_sleeve_count = !chartOptions.split("\n").some((line) => /name:\s*"组合（[0-9]/.test(line));
 export const chart_names_portfolio_without_a_fixed_number = /name:\s*"组合（各策略等权）"/.test(chartOptions);
+
+/** 研究展示不能因底层开关为 true 而显示正式门禁放行。 */
+export const backtest_gate_uses_shared_presentation = /gatePresentation\(gate\)/.test(backtest)
+  && !/gate\.recommendation_allowed\s*\?/.test(backtest);

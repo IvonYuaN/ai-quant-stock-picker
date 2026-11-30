@@ -313,7 +313,8 @@ def current_evidence(code: str, quote: dict[str, Any], *, current: datetime) -> 
     """Build sourced facts without inventing shares, costs or holding identities."""
     report, issues = research(code, current)
     gate = report.get('recommendation_gate') or {}
-    entry_blocked = (gate.get('recommendation_allowed') is not True
+    research_display_only = str(gate.get('status') or '').strip().lower() == 'research_display'
+    entry_blocked = (gate.get('recommendation_allowed') is not True or research_display_only
                      or (report.get('source') or {}).get('run_status') in FAILED_RESEARCH_RUNS
                      or str((report.get('source') or {}).get('status') or '').lower()
                      not in {'fresh', 'current', 'realtime', '实时', '新鲜'})
@@ -360,6 +361,7 @@ def current_evidence(code: str, quote: dict[str, Any], *, current: datetime) -> 
     entry_reason = (
         '候选已有明确失效状态，旧观察需复核，不能采用新的入场条件' if candidate_invalidation else
         coverage_note if coverage_note else
+        '当前仅供研究展示，先补齐研究验证或暂缓' if research_display_only else
         '当前研究门禁阻塞，先补齐研究验证或暂缓' if entry_blocked else ''
     )
     value = {'symbol': code, 'name': report.get('candidate', {}).get('display_name') or quote.get('name') or code,

@@ -55,6 +55,11 @@ from aqsp.news.catalysts import (
 from aqsp.portfolio.parameter_snapshot import ParameterSnapshot
 from aqsp.web.data_provider import DashboardDataProvider
 from aqsp.ledger.runtime import count_paper_tracking_days
+from aqsp.walkforward_gate import (
+    MIN_CSCV_VARIANTS,
+    validate_walkforward_gate_payload,
+    validate_walkforward_market_coverage,
+)
 from aqsp.runtime.recommendation_gate import (
     DEFAULT_WALKFORWARD_MAX_AGE_DAYS,
     FreshnessEvidence,
@@ -1964,6 +1969,22 @@ def _walkforward_evidence(*, evaluated_at: datetime) -> tuple[bool, datetime | N
     age_days = (evaluated_shanghai.date() - run_date).days
     if age_days < 0 or age_days > DEFAULT_WALKFORWARD_MAX_AGE_DAYS:
         return False, datetime.combine(run_date, time.min, tzinfo=SHANGHAI_TZ)
+    validation = validate_walkforward_gate_payload(
+        sidecar,
+        today=evaluated_shanghai.date(),
+        max_age_days=DEFAULT_WALKFORWARD_MAX_AGE_DAYS,
+        require_assumption_audit=True,
+    )
+    coverage = validate_walkforward_market_coverage(sidecar)
+    # The shared validator accepts absent CSCV fields for legacy readers.
+    # A recommendation requires positive multi-variant evidence.
+    cscv_verified = (
+        validation.n_variants is not None
+        and validation.n_variants >= MIN_CSCV_VARIANTS
+        and validation.cscv_reliable is True
+    )
+    if not validation.ok or not coverage.ok or not cscv_verified:
+        return False, None
     return True, datetime.combine(run_date, time.min, tzinfo=SHANGHAI_TZ)
 
 

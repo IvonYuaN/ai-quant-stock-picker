@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,7 +43,12 @@ from aqsp.research.summary import (
     research_findings_display,
 )
 from aqsp.web.entrypoint import public_dashboard_url, write_dashboard_artifact
-from aqsp.walkforward_gate import validate_walkforward_gate_payload
+from aqsp.walkforward_gate import (
+    MIN_CSCV_VARIANTS,
+    production_status_blocks_gate,
+    validate_walkforward_market_coverage,
+    validate_walkforward_gate_payload,
+)
 
 
 @dataclass(frozen=True)
@@ -1475,24 +1481,66 @@ def _source_warning(stats: LedgerStats) -> tuple[str, str] | None:
     return None
 
 
+def _runtime_path(value: str) -> Path:
+    path = Path(value).expanduser()
+    root = os.getenv("AQSP_RUNTIME_ROOT", "").strip()
+    return Path(root).expanduser() / path if root and not path.is_absolute() else path
+
+
+def _gate_path() -> Path:
+    return _runtime_path(os.getenv("AQSP_WALKFORWARD_GATE_PATH", "").strip() or "data/walkforward_gate.json")
+
+
+def _gate_production_status_path() -> Path:
+    configured = (
+        os.getenv("AQSP_WALKFORWARD_STATUS_TARGET", "").strip()
+        or os.getenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", "").strip()
+    )
+    return _runtime_path(configured) if configured else _gate_path().with_name("walkforward_production_status.json")
+
+
 def _read_gate_status(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, UnicodeError):
         return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def _gate_status_for_display(gate: dict[str, Any]) -> tuple[bool, str]:
-    validation = validate_walkforward_gate_payload(gate, today=now_shanghai().date())
-    if validation.ok:
+    validation = validate_walkforward_gate_payload(
+        gate, today=now_shanghai().date(), require_assumption_audit=True
+    )
+    coverage = validate_walkforward_market_coverage(gate)
+    cscv_verified = (
+        validation.n_variants is not None
+        and validation.n_variants >= MIN_CSCV_VARIANTS
+        and validation.cscv_reliable is True
+    )
+    status_path = _gate_production_status_path()
+    try:
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+        if not isinstance(status, dict):
+            raise ValueError("status is not an object")
+    except FileNotFoundError:
+        status = {}
+    except (OSError, ValueError, UnicodeError):
+        detail = _gate_display_metrics(validation) if all(
+            value is not None for value in (validation.dsr, validation.pbo, validation.n_periods)
+        ) else "missing/invalid metrics"
+        return False, f"{detail}; 生产状态不可读取或解析失败"
+    if production_status_blocks_gate(status, gate):
+        detail = _gate_display_metrics(validation) if all(
+            value is not None for value in (validation.dsr, validation.pbo, validation.n_periods)
+        ) else "missing/invalid metrics"
+        return False, f"{detail}; 生产证据阻断: blocked_evidence"
+    if validation.ok and coverage.ok and cscv_verified:
         return True, _gate_display_metrics(validation)
     if validation.dsr is None or validation.pbo is None or validation.n_periods is None:
         return False, "missing/invalid metrics"
     return False, (
         f"{_gate_display_metrics(validation)}; "
-        f"阻塞: {', '.join(_gate_display_blockers(validation.blockers))}"
+        f"阻塞: {', '.join(_gate_display_blockers(validation.blockers + coverage.blockers + (() if cscv_verified else ('CSCV evidence missing/invalid',))))}"
     )
 
 
@@ -1595,6 +1643,8 @@ def _system_health_panel(
     candidates: list[dict[str, str]],
     debate_map: dict[str, dict[str, Any]],
     source_health_path: str | Path | None = None,
+    *,
+    gate_status: tuple[bool, str],
 ) -> str:
     today = now_shanghai().date()
     today_str = today.isoformat()
@@ -1745,9 +1795,7 @@ def _system_health_panel(
         pass
     breaker_value = "已触发" if breaker_triggered else "正常"
 
-    gate_path = Path("data/walkforward_gate.json")
-    gate = _read_gate_status(gate_path)
-    gate_pass, gate_detail = _gate_status_for_display(gate)
+    gate_pass, gate_detail = gate_status
     gate_cls = "health-green" if gate_pass else "health-red"
     gate_value = "通过" if gate_pass else "未通过"
 
@@ -2745,15 +2793,16 @@ def render_dashboard(
     )
 
     debate_modals_html = _debate_modals(visible_debate_map)
+    gate = _read_gate_status(_gate_path())
+    gate_pass, gate_detail = _gate_status_for_display(gate)
     health_panel_html = _system_health_panel(
-        rows, candidates, debate_map, source_health_path
+        rows, candidates, debate_map, source_health_path,
+        gate_status=(gate_pass, gate_detail),
     )
     effective_daily_digest = daily_digest_markdown or _runtime_digest_from_ledger(
         rows,
         candidates,
     )
-    gate = _read_gate_status(Path("data/walkforward_gate.json"))
-    gate_pass, gate_detail = _gate_status_for_display(gate)
     unlock_panel_html = _static_research_unlock_panel(
         candidates=candidates,
         gate_pass=gate_pass,

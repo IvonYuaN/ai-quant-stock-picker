@@ -21,8 +21,8 @@
 #   于是 runner 上 9 月的旧 report.md / gate_summary.md 会被拉成 runner.* 前缀，
 #   在 prod 侧伪造出「本周有结果」。旧版还**从不**回传 walkforward_production_status.json，
 #   导致 prod 无法区分「本轮超时」与「本轮没跑」。
-#   现在：RESULT_READY 是唯一新鲜度证据；陈旧产物一律隔离进 runner.stale/ 而非伪装成当前结果。
-#   prod 自己的判定输入（data/walkforward_gate.json 等）**不被本脚本改写** —— 晋升由人工/后续 PR 决定。
+#   当前必须同时看到完成状态、新鲜 RESULT_READY 和 gate；陈旧产物隔离，
+#   合法的本轮 gate 经结构校验后才可自动晋升到生产路径。
 #
 # ⚠️ 写 shell 注意：本文件含中文，`$VAR` 后紧跟全角字符会让 bash 把多字节首字节吞进
 #   变量名（`set -u` 下报 unbound variable）→ 一律写 `${VAR}`。
@@ -263,12 +263,29 @@ elif [ "$verdict" = "FRESH" ]; then
 fi
 
 if [ "$verdict" = "FRESH" ]; then
+  # A previous runner.* file is only an archive: stage this fetch separately so
+  # a disappearing or unreadable remote gate cannot promote an older download.
+  fetch_stage="$(mktemp -d "$GATE_DIR/.runner-fetch.XXXXXX")"
+  trap 'rm -rf -- "$fetch_stage"' EXIT
   for f in report.md walkforward_gate.json gate_summary.md; do
     if $RSYNC_SSH "$RUNNER_HOST" "test -f '$RUNNER_ROOT/gate_run/$f'"; then
-      rsync -a -e "$RSYNC_SSH" "$RUNNER_HOST:$RUNNER_ROOT/gate_run/$f" "$GATE_DIR/runner.$f"
-      log "已拉取 → $GATE_DIR/runner.$f"
+      if rsync -a -e "$RSYNC_SSH" "$RUNNER_HOST:$RUNNER_ROOT/gate_run/$f" "$fetch_stage/$f"; then
+        cp "$fetch_stage/$f" "$GATE_DIR/.runner.$f.$$"
+        mv "$GATE_DIR/.runner.$f.$$" "$GATE_DIR/runner.$f"
+        log "已拉取 → $GATE_DIR/runner.$f"
+      elif [ "$f" = "walkforward_gate.json" ]; then
+        log "本轮 gate 拉取失败，拒绝提升旧结果"
+        write_result error "$EXIT_ENV" GATE_FETCH_ERROR "本轮 gate 拉取失败，未提升 sidecar"
+        exit "$EXIT_ENV"
+      else
+        log "⚠️ ${f} 拉取失败"
+      fi
     else
       log "⚠️ 远端缺 ${f}（gate 未产出该文件）"
+      if [ "$f" = "walkforward_gate.json" ]; then
+        write_result missing "$EXIT_NO_RESULT" GATE_MISSING "本轮 gate 缺失或无法读取，未提升 sidecar"
+        exit "$EXIT_NO_RESULT"
+      fi
     fi
   done
 
@@ -291,7 +308,7 @@ if [ "$verdict" = "FRESH" ]; then
   # **判定未过门不算失败** —— 门禁本来就该 fail，提升的是「一份真实完整的判定」。
   # 详见 scripts/promote_gate_sidecar.py。AQSP_FETCH_PROMOTE=0 可关闭。
   promote_rc=1  # 默认「未提升」；gate 提升成功才置 0（供下面状态文件同步判断）
-  if [ "$PROMOTE_ENABLED" = "1" ] && [ -f "$GATE_DIR/runner.walkforward_gate.json" ]; then
+  if [ "$PROMOTE_ENABLED" = "1" ]; then
     # This script lives in scripts/runner/, so the release root is two levels
     # up.  Resolving only one level produced scripts/scripts/... and silently
     # left the previous production sidecar active after a fresh runner run.
@@ -299,7 +316,7 @@ if [ "$verdict" = "FRESH" ]; then
     set +e
     PYTHONPATH="$LOCAL_RELEASE/src:$LOCAL_RELEASE" "$PROMOTE_PY" \
       "$LOCAL_RELEASE/scripts/runner/promote_gate_sidecar.py" \
-      --fetched "$GATE_DIR/runner.walkforward_gate.json" \
+      --fetched "$fetch_stage/walkforward_gate.json" \
       --target "$GATE_TARGET" \
       --archive-dir "$GATE_DIR/archived" \
       --max-age-days "$GATE_MAX_AGE_DAYS" > "$GATE_DIR/promote_result.txt" 2>&1
@@ -307,7 +324,9 @@ if [ "$verdict" = "FRESH" ]; then
     set -e
     log "提升 sidecar: $(cat "$GATE_DIR/promote_result.txt" 2>/dev/null || echo '(无输出)')"
     if [ "$promote_rc" -ne 0 ]; then
-      log "⚠️ 未提升（rc=${promote_rc}）—— 生效的仍是上一份 sidecar；可人工核对后把 runner.walkforward_gate.json 覆盖到 $GATE_TARGET"
+      log "⚠️ 未提升（rc=${promote_rc}）—— 生效的仍是上一份 sidecar"
+      write_result missing "$EXIT_NO_RESULT" PROMOTION_FAILED "本轮 gate 校验或提升失败，未同步生产状态"
+      exit "$EXIT_NO_RESULT"
     fi
   fi
 

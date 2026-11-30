@@ -391,3 +391,91 @@ def test_auto_evolution_proposal_is_written_by_main_evolution_path(tmp_path) -> 
     proposal_path = tmp_path / "evolution" / "threshold_proposals.jsonl"
     assert proposal_path.exists()
     assert len(proposal_path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("status_content", "blocked"),
+    [
+        ('{"status":"blocked_evidence","updated_at":"2099-01-01T01:00:00+08:00"}', True),
+        ('{"status":"blocked_evidence","updated_at":"2000-01-01T01:00:00+08:00"}', False),
+        ('{"status":"blocked_evidence","updated_at":"invalid"}', True),
+        ("{broken", True),
+        ("[]", True),
+        (None, False),
+    ],
+)
+def test_evolution_gate_blocks_invalid_or_newer_production_status(
+    tmp_path, status_content, blocked
+) -> None:
+    evolution = _evolution(tmp_path)
+    payload = _passing_gate_payload()
+    status_path = tmp_path / "walkforward_production_status.json"
+    if status_content is not None:
+        status_path.write_text(status_content, encoding="utf-8")
+    evidence = evolution._build_gate_evidence(payload)
+    assert (evidence["status"] != "pass") is blocked
+
+
+def test_evolution_real_proposal_respects_configured_status_target(tmp_path, monkeypatch) -> None:
+    evolution = _evolution(tmp_path)
+    gate = _passing_gate_payload()
+    (tmp_path / "walkforward_gate.json").write_text(json.dumps(gate), encoding="utf-8")
+    target = tmp_path / "configured.json"
+    target.write_text(json.dumps({"status": "blocked_evidence", "updated_at": now_shanghai().isoformat()}), encoding="utf-8")
+    secondary = tmp_path / "secondary.json"
+    secondary.write_text(json.dumps({"status": "completed"}), encoding="utf-8")
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", str(target))
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", str(secondary))
+    evolution._evaluate_params = lambda params, _data, _name: {"research_score": params["candidate"]}
+    data = {"600000": pd.DataFrame({"date": ["2026-06-01", "2026-06-02", "2026-06-03"], "close": [10.0, 10.1, 10.2]})}
+    result = evolution.evolve_parameters("composite", data)
+    assert result is not None
+    assert result.status == "blocked_proposal"
+    proposal = json.loads((tmp_path / "evolution" / "threshold_proposals.jsonl").read_text().splitlines()[0])
+    assert proposal["gate_status"] != "pass"
+    assert any("blocked_evidence" in reason for reason in proposal["gate_reasons"])
+
+
+def test_evolution_resolves_configured_gate_path(monkeypatch, tmp_path) -> None:
+    configured = tmp_path / "other" / "gate.json"
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", str(configured))
+    evolution = _evolution(tmp_path)
+    # Explicit constructor argument retains priority over environment.
+    assert evolution.walkforward_gate_path == tmp_path / "walkforward_gate.json"
+    evolution = AutoEvolution(thresholds_path=str(tmp_path / "thresholds.yaml"), data_dir=str(tmp_path / "other-evolution"))
+    assert evolution.walkforward_gate_path == configured
+
+
+def test_evolution_same_day_block_overrides_gate(tmp_path) -> None:
+    evolution = _evolution(tmp_path)
+    gate = _passing_gate_payload()
+    (tmp_path / "walkforward_production_status.json").write_text(
+        json.dumps({"status": "blocked_evidence", "updated_at": gate["run_date"] + "T00:01:00+08:00"}),
+        encoding="utf-8",
+    )
+    assert evolution._build_gate_evidence(gate)["status"] == "fail"
+
+
+@pytest.mark.parametrize("field", ["n_variants", "cscv_reliable"])
+def test_evolution_gate_blocks_missing_cscv_evidence_when_legacy_payload(tmp_path, field) -> None:
+    payload = _passing_gate_payload()
+    payload.pop(field)
+    evidence = _evolution(tmp_path)._build_gate_evidence(payload)
+    assert evidence["status"] == "fail"
+    assert any("CSCV" in reason for reason in evidence["reasons"])
+
+
+def test_evolution_relative_paths_use_runtime_root_and_blank_status_falls_back(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AQSP_RUNTIME_ROOT", str(tmp_path))
+    monkeypatch.setenv("AQSP_WALKFORWARD_GATE_PATH", "data/gate.json")
+    monkeypatch.setenv("AQSP_WALKFORWARD_STATUS_TARGET", "  ")
+    monkeypatch.setenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", "data/status.json")
+    status_path = tmp_path / "data" / "status.json"
+    status_path.parent.mkdir()
+    gate = _passing_gate_payload()
+    status_path.write_text(json.dumps({"status": "blocked_evidence", "updated_at": gate["run_date"] + "T00:01:00+08:00"}), encoding="utf-8")
+    thresholds = tmp_path / "thresholds.yaml"
+    thresholds.write_text("version: test\nstrategies: {}\n", encoding="utf-8")
+    evolution = AutoEvolution(thresholds_path=str(thresholds), data_dir=str(tmp_path / "evolution"))
+    assert evolution.walkforward_gate_path == tmp_path / "data" / "gate.json"
+    assert evolution._build_gate_evidence(gate)["status"] == "fail"

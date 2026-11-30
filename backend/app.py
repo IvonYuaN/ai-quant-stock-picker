@@ -59,6 +59,13 @@ import backtest_report_stats_api
 import rule_combinators_api
 import review_control_api
 from candidate_observation_api import router as candidate_observation_router
+from aqsp.core.time import today_shanghai
+from aqsp.walkforward_gate import (
+    MIN_CSCV_VARIANTS,
+    production_status_blocks_gate,
+    validate_walkforward_gate_payload,
+    validate_walkforward_market_coverage,
+)
 
 app = FastAPI(
     title="AQSP API",
@@ -304,13 +311,44 @@ def _radar_freshness() -> dict:
 
 
 def _gate_freshness_candidates() -> list[str]:
-    """gate 判定文件的候选路径（抽成函数，便于测试注入）。"""
+    """Configured gate is authoritative; otherwise search legacy paths."""
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    configured = os.environ.get("AQSP_WALKFORWARD_GATE_PATH", "").strip()
+    if configured:
+        configured = os.path.expanduser(configured)
+        if not os.path.isabs(configured):
+            configured = os.path.join(os.environ.get("AQSP_RUNTIME_ROOT", "").strip() or repo_root, configured)
+        return [configured]
     return [
         os.path.join(repo_root, "data", "walkforward_gate.json"),
         "/opt/aqsp/data/walkforward_gate.json",
         os.path.expanduser("~/.vibe-research/walkforward_gate.json"),
     ]
+
+
+def _gate_status_observation(gate_path: str, gate: dict) -> tuple[str | None, bool]:
+    """Read runtime status; a missing legacy status remains compatible."""
+    configured = (
+        os.environ.get("AQSP_WALKFORWARD_STATUS_TARGET", "").strip()
+        or os.environ.get("AQSP_WALKFORWARD_PRODUCTION_STATUS", "").strip()
+    )
+    if configured:
+        status_path = os.path.expanduser(configured)
+        if not os.path.isabs(status_path):
+            runtime_root = os.environ.get("AQSP_RUNTIME_ROOT", "").strip()
+            status_path = os.path.join(runtime_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__))), status_path)
+    else:
+        status_path = os.path.join(os.path.dirname(gate_path), "walkforward_production_status.json")
+    try:
+        with open(status_path, encoding="utf-8") as fh:
+            status = json.load(fh)
+    except FileNotFoundError:
+        return None, False
+    except (OSError, ValueError, UnicodeError):
+        return "invalid", True
+    if not isinstance(status, dict):
+        return "invalid", True
+    return str(status.get("status") or "unknown"), production_status_blocks_gate(status, gate)
 
 
 def _gate_freshness() -> dict:
@@ -329,7 +367,24 @@ def _gate_freshness() -> dict:
                 data = json.load(fh)
         except Exception:
             continue
+        if not isinstance(data, dict):
+            continue
         both_pass = data.get("both_pass")
+        production_status, blocked = _gate_status_observation(path, data)
+        if both_pass is not None and not isinstance(both_pass, bool):
+            blocked = True
+        if both_pass is True:
+            validation = validate_walkforward_gate_payload(
+                data, today=today_shanghai(), require_assumption_audit=True
+            )
+            blocked = (
+                blocked
+                or not validation.ok
+                or not validate_walkforward_market_coverage(data).ok
+                or validation.n_variants is None
+                or validation.n_variants < MIN_CSCV_VARIANTS
+                or validation.cscv_reliable is not True
+            )
         try:
             updated = (
                 datetime.fromtimestamp(os.path.getmtime(path)).astimezone().isoformat()
@@ -338,11 +393,13 @@ def _gate_freshness() -> dict:
             updated = None
         return {
             "present": True,
-            "verdict": None if both_pass is None else ("pass" if both_pass else "fail"),
+            "verdict": "blocked" if blocked else (None if both_pass is None else ("pass" if both_pass else "fail")),
+            "production_status": production_status,
             "generated_at": data.get("run_date"),
             "updated": updated,
             # 原始字段：旧实现不暴露 ⇒ 恒 null 时无从排障
-            "both_pass": both_pass,
+            "both_pass": False if blocked else both_pass,
+            "historical_both_pass": both_pass,
             "dsr_pass": data.get("dsr_pass"),
             "pbo_pass": data.get("pbo_pass"),
             "deflated_sharpe": data.get("deflated_sharpe"),

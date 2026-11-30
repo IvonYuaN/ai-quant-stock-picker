@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -18,10 +19,21 @@ from aqsp.regime.hmm_detector import HMMRegimeDetector
 from aqsp.regime.strategy_mixer import canonical_regime_from_hmm
 from aqsp.strategies.thresholds import load_thresholds
 from aqsp.utils.jsonl_io import append_jsonl
-from aqsp.walkforward_gate import build_walkforward_gate_evidence
+from aqsp.walkforward_gate import (
+    MIN_CSCV_VARIANTS,
+    build_walkforward_gate_evidence,
+    production_status_blocks_gate,
+)
 
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _resolve_configured_path(value: str) -> Path:
+    """Resolve relative paths against the configured runtime or release root."""
+    path = Path(value).expanduser()
+    root = os.getenv("AQSP_RUNTIME_ROOT", "").strip()
+    return path if path.is_absolute() else (Path(root).expanduser() if root else Path(__file__).resolve().parents[3]) / path
 
 
 PROPOSAL_STATUS = "proposal_only"
@@ -119,10 +131,14 @@ class AutoEvolution:
             self.data_dir = runtime_root / "evolution"
         else:
             self.data_dir = Path(data_dir)
-        if walkforward_gate_path is None:
-            self.walkforward_gate_path = runtime_root / "walkforward_gate.json"
-        else:
+        if walkforward_gate_path is not None:
             self.walkforward_gate_path = Path(walkforward_gate_path)
+        else:
+            configured_gate = os.getenv("AQSP_WALKFORWARD_GATE_PATH", "").strip()
+            self.walkforward_gate_path = (
+                _resolve_configured_path(configured_gate)
+                if configured_gate else runtime_root / "walkforward_gate.json"
+            )
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
         self.config = self._load_config()
@@ -632,12 +648,22 @@ class AutoEvolution:
             expected_thresholds_version=getattr(self.thresholds, "version", None),
             require_assumption_audit=True,
         )
+        status_issue = self._production_status_issue(payload)
+        cscv_issue = (
+            "CSCV evidence missing or unreliable"
+            if evidence.n_variants is None
+            or evidence.n_variants < MIN_CSCV_VARIANTS
+            or payload.get("cscv_reliable") is not True
+            else ""
+        )
+        issues = [issue for issue in (status_issue, cscv_issue) if issue]
         return {
-            "ok": evidence.ok,
-            "status": evidence.status,
+            "ok": evidence.ok and not issues,
+            "status": "fail" if issues else evidence.status,
             "dsr": evidence.dsr,
             "pbo": evidence.pbo,
             "n_periods": evidence.n_periods,
+            "n_variants": evidence.n_variants,
             "run_date": evidence.run_date.isoformat()
             if evidence.run_date is not None
             else None,
@@ -645,8 +671,29 @@ class AutoEvolution:
             if evidence.data_end is not None
             else None,
             "thresholds_version": evidence.thresholds_version,
-            "reasons": list(evidence.reasons),
+            "reasons": list(evidence.reasons) + issues,
         }
+
+    def _production_status_issue(self, gate: Mapping[str, object]) -> str:
+        configured = (
+            os.getenv("AQSP_WALKFORWARD_STATUS_TARGET", "").strip()
+            or os.getenv("AQSP_WALKFORWARD_PRODUCTION_STATUS", "").strip()
+        )
+        if configured:
+            path = _resolve_configured_path(configured)
+        else:
+            path = self.walkforward_gate_path.with_name("walkforward_production_status.json")
+        try:
+            status = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return ""
+        except (OSError, ValueError, UnicodeError):
+            return f"production status unreadable or invalid ({path})"
+        if not isinstance(status, dict):
+            return f"production status JSON is not an object ({path})"
+        if production_status_blocks_gate(status, gate):
+            return f"production evidence blocked: blocked_evidence ({path})"
+        return ""
 
     def _load_walkforward_payload(self) -> Mapping[str, object] | None:
         gate_path = self.walkforward_gate_path
