@@ -2040,7 +2040,14 @@ def _recommendation_gate(
         return HomeSnapshotRecommendationGate(
             recommendation_allowed=False,
             status="freshness_not_ready",
-            reasons=(f"候选行情已过期：{'、'.join(stale_symbols)}",),
+            reasons=tuple(
+                dict.fromkeys(
+                    (
+                        f"候选行情已过期：{'、'.join(stale_symbols)}",
+                        *result.reasons,
+                    )
+                )
+            ),
         )
     if candidates:
         message_dependent_symbols = tuple(
@@ -2071,17 +2078,31 @@ def _recommendation_gate(
             return HomeSnapshotRecommendationGate(
                 recommendation_allowed=False,
                 status="research_evidence_not_ready",
-                reasons=(
-                    f"候选缺少可引用消息证据：{'、'.join(missing_message_symbols)}",
+                reasons=tuple(
+                    dict.fromkeys(
+                        (
+                            f"候选缺少可引用消息证据：{'、'.join(missing_message_symbols)}",
+                            *result.reasons,
+                        )
+                    )
                 ),
             )
         if research_chain is None or research_chain.status != "linked":
             return HomeSnapshotRecommendationGate(
                 recommendation_allowed=False,
                 status="research_validation_not_ready",
-                reasons=(
-                    (research_chain.blocker if research_chain else "研究验证链未生成")
-                    or "讨论与变体验证尚未完整联动",
+                reasons=tuple(
+                    dict.fromkeys(
+                        (
+                            (
+                                research_chain.blocker
+                                if research_chain
+                                else "研究验证链未生成"
+                            )
+                            or "讨论与变体验证尚未完整联动",
+                            *result.reasons,
+                        )
+                    )
                 ),
             )
     override = os.getenv("AQSP_RESEARCH_DISPLAY_OVERRIDE", "").strip().lower()

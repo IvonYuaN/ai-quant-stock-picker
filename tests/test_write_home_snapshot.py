@@ -1162,7 +1162,8 @@ def test_recommendation_gate_blocks_candidates_without_linked_news_evidence() ->
 
     assert gate.recommendation_allowed is False
     assert gate.status == "research_evidence_not_ready"
-    assert gate.reasons == ("候选缺少可引用消息证据：600010",)
+    assert gate.reasons[0] == "候选缺少可引用消息证据：600010"
+    assert "walkforward_not_ready:validation_failed_or_missing" in gate.reasons
 
 
 def test_recommendation_gate_blocks_technical_candidate_without_fresh_walkforward() -> (
@@ -1244,7 +1245,8 @@ def test_recommendation_gate_blocks_unlinked_variant_validation() -> None:
 
     assert gate.recommendation_allowed is False
     assert gate.status == "research_validation_not_ready"
-    assert gate.reasons == ("当天变体尚未覆盖候选",)
+    assert gate.reasons[0] == "当天变体尚未覆盖候选"
+    assert "walkforward_not_ready:validation_failed_or_missing" in gate.reasons
 
 
 def test_recommendation_gate_blocks_stale_home_candidates() -> None:
@@ -1263,7 +1265,8 @@ def test_recommendation_gate_blocks_stale_home_candidates() -> None:
 
     assert gate.recommendation_allowed is False
     assert gate.status == "freshness_not_ready"
-    assert gate.reasons == ("候选行情已过期：600010",)
+    assert gate.reasons[0] == "候选行情已过期：600010"
+    assert "walkforward_not_ready:validation_failed_or_missing" in gate.reasons
 
 
 def test_snapshot_candidates_keeps_live_recommendation_with_technical_evidence() -> (
