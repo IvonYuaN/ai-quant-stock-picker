@@ -264,7 +264,7 @@ python3 analysis/ic_diagnosis.py --start-date 2024-01-01
 - `recover_walkforward_incident.sh` - 恢复 walk-forward 事故
 - `gate_finalize.sh` - Gate 完成
 - `promote_gate_sidecar.py` - 提升 gate sidecar
-- `monitor/check_pit_readiness.py` - 只读检查 PIT 财务缓存覆盖，缺失时阻断推荐验收
+- `monitor/check_pit_readiness.py` - 只读检查 PIT 财务缓存。默认检查正式 gate：由于披露可见时间、历史版本、指定股票池及窗口覆盖和流式集成尚未证实，始终阻断并返回退出码 `2`。显式添加 `--coverage-only` 仅检查基础缓存覆盖和行完整性，通过时返回 `0`，否则返回 `2`；这不代表正式 gate 就绪。参数错误返回 `2`，可用 `--json` 查看 `cache_coverage_ready`、`gate_ready` 及各自原因。
 
 **T3 系列**（特定实验）:
 - `t3_parallel_gate.sh`
