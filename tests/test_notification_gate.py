@@ -186,6 +186,20 @@ def test_both_pass_flag_must_be_true(tmp_path, monkeypatch):
     assert any("内部通过标志" in reason for reason in reasons)
 
 
+def test_skip_pit_financials_blocks_even_when_metrics_claim_pass(tmp_path, monkeypatch):
+    import aqsp.cli as cli_mod
+    from datetime import date
+
+    monkeypatch.setattr(cli_mod, "today_shanghai", lambda: date(2026, 6, 5))
+    ok, reasons = _check_notification_gate(
+        cold_start_days=30,
+        gate_path=_write_gate(tmp_path, skip_pit_financials=True),
+    )
+
+    assert ok is False
+    assert any("PIT 财务数据被跳过" in reason for reason in reasons)
+
+
 def test_malformed_n_periods_fail_closed(tmp_path, monkeypatch):
     import aqsp.cli as cli_mod
     from datetime import date
