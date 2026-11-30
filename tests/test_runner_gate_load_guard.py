@@ -12,6 +12,7 @@ AQSP 只是 `/opt/aqsp-runner/` 的租户。2026-09-17 那次 4 路并发 prefet
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -137,8 +138,14 @@ def test_low_load_refuses_unscoped_run_when_systemd_run_missing(
 ) -> None:
     """默认入口没有 cgroup 工具时必须 fail-closed。"""
     loadavg = _loadavg(tmp_path / "loadavg", "0.01")
+    isolated_bin = tmp_path / "bin"
+    isolated_bin.mkdir()
+    for name in ("bash", "mkdir", "date", "cut", "awk"):
+        executable = shutil.which(name)
+        assert executable is not None
+        (isolated_bin / name).symlink_to(executable)
 
-    result = _run(runner_root, loadavg)
+    result = _run(runner_root, loadavg, PATH=str(isolated_bin))
 
     assert result.returncode == 125
     assert "拒绝启动无界 gate" in result.stdout
