@@ -512,7 +512,7 @@ def test_intraday_refresh_script_uses_isolated_outputs() -> None:
     assert "${AQSP_SOURCE:-eastmoney}" not in script
     assert 'INTRADAY_MODE="${AQSP_INTRADAY_MODE:-open}"' in script
     assert (
-        'INTRADAY_RUN_TIMEOUT_SECONDS="${AQSP_INTRADAY_RUN_TIMEOUT_SECONDS:-1200}"'
+        'INTRADAY_RUN_TIMEOUT_SECONDS="${AQSP_INTRADAY_RUN_TIMEOUT_SECONDS:-600}"'
         in script
     )
     assert (
@@ -1552,8 +1552,10 @@ def test_intraday_refresh_default_batch_can_rotate_full_market_in_session() -> N
         encoding="utf-8"
     )
 
-    assert 'INTRADAY_BATCH_SIZE="${AQSP_INTRADAY_BATCH_SIZE:-256}"' in script
+    assert 'INTRADAY_BATCH_SIZE="${AQSP_INTRADAY_BATCH_SIZE:-96}"' in script
     assert "AQSP_INTRADAY_BATCH_SIZE" in script
+    assert "AQSP_INTRADAY_ALLOW_HEAVY_UNIVERSE" in script
+    assert "重批次必须投递到已登记计算节点" in script
 
 
 def test_coldstart_daily_stops_when_update_fails_and_target_coverage_is_too_low(

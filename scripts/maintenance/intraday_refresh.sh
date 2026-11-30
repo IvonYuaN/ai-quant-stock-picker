@@ -229,7 +229,7 @@ if [[ -z "$INTRADAY_BENCHMARK_SYMBOL" || "$INTRADAY_BENCHMARK_SYMBOL" =~ [[:spac
     exit 1
 fi
 # 盘中任务按 10 分钟周期运行，默认 7 分钟收尾，给下一轮和清理留余量。
-INTRADAY_RUN_TIMEOUT_SECONDS="${AQSP_INTRADAY_RUN_TIMEOUT_SECONDS:-1200}"
+INTRADAY_RUN_TIMEOUT_SECONDS="${AQSP_INTRADAY_RUN_TIMEOUT_SECONDS:-600}"
 if ! [[ "$INTRADAY_RUN_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]] || [ "$INTRADAY_RUN_TIMEOUT_SECONDS" -le 0 ]; then
     log "盘中运行超时配置无效(${INTRADAY_RUN_TIMEOUT_SECONDS})，使用 1200 秒"
     INTRADAY_RUN_TIMEOUT_SECONDS="1200"
@@ -276,7 +276,15 @@ INTRADAY_BATCH_SCAN="${AQSP_INTRADAY_BATCH_SCAN:-true}"
 # 5,000+ symbol rotation inside one trading session.  The screening process
 # remains bounded by the 420s timeout; operators can lower this explicitly on
 # a smaller host with AQSP_INTRADAY_BATCH_SIZE.
-INTRADAY_BATCH_SIZE="${AQSP_INTRADAY_BATCH_SIZE:-256}"
+INTRADAY_BATCH_SIZE="${AQSP_INTRADAY_BATCH_SIZE:-96}"
+# Online service nodes are intentionally bounded. A full-universe intraday
+# batch is a heavy workload and must be moved to a registered compute node.
+if [[ "${AQSP_COMPUTE_NODE_ID:-aqsp-server}" == "aqsp-server" ]] &&
+    [ "${AQSP_INTRADAY_ALLOW_HEAVY_UNIVERSE:-false}" != "true" ] &&
+    [ "$INTRADAY_BATCH_SIZE" -gt 96 ]; then
+    log "在线服务节点盘中批次 ${INTRADAY_BATCH_SIZE} 超过 96，收紧为 96；重批次必须投递到已登记计算节点"
+    INTRADAY_BATCH_SIZE="96"
+fi
 INTRADAY_CURSOR_PATH="$(resolve_path "${AQSP_INTRADAY_CURSOR_PATH:-data/runtime/intraday_universe_cursor.json}")"
 INTRADAY_BATCH_ACTIVE="false"
 INTRADAY_BATCH_SYMBOLS=""
