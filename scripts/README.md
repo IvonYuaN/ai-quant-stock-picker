@@ -262,6 +262,7 @@ python3 analysis/ic_diagnosis.py --start-date 2024-01-01
 - `recover_walkforward_incident.sh` - 恢复 walk-forward 事故
 - `gate_finalize.sh` - Gate 完成
 - `promote_gate_sidecar.py` - 提升 gate sidecar
+- `monitor/check_pit_readiness.py` - 只读检查 PIT 财务缓存覆盖，缺失时阻断推荐验收
 
 **T3 系列**（特定实验）:
 - `t3_parallel_gate.sh`
