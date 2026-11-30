@@ -48,6 +48,9 @@ VERDICT_BLOCKER_PREFIXES = (
     "dsr_pass flag",
     "pbo_pass flag",
     "both_pass flag",
+    # 这份 sidecar 可以作为真实失败证据提升，供生产明确保持阻断；
+    # 不能把 skip-PIT 结果当作通过证据，但也不能让旧 sidecar 残留。
+    "pit_financials_skipped:",
 )
 
 

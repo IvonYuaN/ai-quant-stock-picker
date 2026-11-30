@@ -73,6 +73,17 @@ def test_failing_verdict_is_still_promoted(mod, tmp_path):
     assert ok is True, detail
 
 
+def test_skip_pit_financials_is_promotable_as_a_blocking_verdict(mod, tmp_path):
+    """非 PIT 结果可更新生产阻断状态，但绝不能成为解锁证据。"""
+    fetched = _write(
+        tmp_path / "runner.walkforward_gate.json",
+        _payload(skip_pit_financials=True, both_pass=True),
+    )
+    ok, detail = mod.evaluate(fetched, today=date(2026, 9, 6), max_age_days=35)
+    assert ok is True, detail
+    assert "DSR=1.4158" in detail
+
+
 def test_insufficient_cscv_evidence_is_refused(mod, tmp_path):
     """变体数不足 ⇒ PBO 系统性上偏 ⇒ 这不是「一份可信的判定」，必须拒绝提升。
 
@@ -140,6 +151,9 @@ def test_unknown_blocker_fails_closed(mod, tmp_path):
     assert mod._verdict_only_blockers(("brand new check failed",)) == [
         "brand new check failed"
     ]
+    assert mod._verdict_only_blockers(
+        ("pit_financials_skipped: cannot unlock recommendation",)
+    ) == []
 
 
 # ---- 文件操作 ----

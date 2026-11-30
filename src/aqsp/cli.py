@@ -4544,6 +4544,10 @@ def _notification_gate_reasons(
             internal_flags.append("pbo_valid")
         elif blocker.startswith("both_pass"):
             internal_flags.append("both_pass")
+        elif blocker.startswith("pit_financials_skipped"):
+            raw_reasons.append(
+                "PIT 财务数据被跳过：当前回测只能作为价格口径观察，不能解锁推荐"
+            )
         elif blocker.startswith("n_periods"):
             raw_reasons.append(
                 f"双门 sidecar 无有效回测周期（n_periods={gate.get('n_periods')}）"

@@ -250,6 +250,7 @@ def validate_walkforward_gate_payload(
     both_pass = _strict_bool(payload.get("both_pass"))
     n_variants = _strict_int(payload.get("n_variants"))
     cscv_reliable = _strict_bool(payload.get("cscv_reliable"))
+    skip_pit_financials = payload.get("skip_pit_financials") is True
     thresholds_version = _strict_text(payload.get("thresholds_version"))
     window_mode = (
         str(
@@ -298,6 +299,13 @@ def validate_walkforward_gate_payload(
         thresholds_version=thresholds_version,
         expected_thresholds_version=expected_thresholds_version,
     )
+    # 价格口径 gate 可为节省内存显式跳过 PIT 财务，但这份证据不能解锁
+    # 有效策略推荐。把事实纳入同一结构校验，避免未来 DSR/PBO 偶然通过时
+    # 把非 PIT 结果误当成生产推荐证据。
+    if skip_pit_financials:
+        blockers.append(
+            "pit_financials_skipped: 该回测跳过 point-in-time 财务数据，不能解锁推荐"
+        )
     assumption_audit_ok = None
     assumption_audit_blockers: tuple[str, ...] = ()
     raw_assumptions = payload.get("backtest_assumptions")
