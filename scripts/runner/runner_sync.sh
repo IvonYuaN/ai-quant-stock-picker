@@ -49,8 +49,18 @@ log "release sha=$SHA"
 # 现在：①rsync 非 0 立即退出、绝不切链；②切链前在 runner 侧做**完整性体检**；
 #      ③体检不过则拒绝切链并报错（宁可不同步，也不指向残缺 release）。
 log "同步代码 → $RUNNER_ROOT/releases/$SHA/"
+# runner 只需要 Python/配置/调度代码；运行时数据、前端制品和在线服务代码
+# 留在 prod，避免一次同步扫描上万份 intraday/frontend 文件把在线机拖高。
 if ! rsync -aP --delete -e "$RSYNC_SSH" \
-  --exclude '.git/' --exclude 'node_modules/' --exclude '__pycache__/' --exclude '*.pyc' \
+  --exclude '/.git/' \
+  --exclude '/data/' \
+  --exclude '/reports/' \
+  --exclude '/frontend/' \
+  --exclude '/backend/' \
+  --exclude '/workbench/' \
+  --exclude '/docs/' \
+  --exclude '/.codex/' \
+  --exclude 'node_modules/' --exclude '__pycache__/' --exclude '*.pyc' \
   "$RELEASE_LINK/" "$RUNNER_HOST:$RUNNER_ROOT/releases/$SHA/"; then
   log "❌ rsync 失败（rc=$?）：**不切链**（避免软链指向残缺 release）"
   exit 1
