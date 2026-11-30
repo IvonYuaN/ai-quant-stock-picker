@@ -13,7 +13,7 @@ def test_dispatch_variant_refresh_has_runner_identity_and_resource_guard() -> No
 
     assert 'RUNNER_NODE_ID="${RUNNER_NODE_ID:-aqsp-runner}"' in text
     assert 'RUNNER_NODE_ID" != "aqsp-runner"' in text
-    assert "aqsp-server" in text
+    assert '"$RUNNER_HOST" != "root@38.147.170.174"' in text
     assert "systemd-run --quiet --wait --collect" in text
     assert "CPUQuota=100%" in text
     assert "MemoryMax=3G" in text

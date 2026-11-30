@@ -131,6 +131,16 @@ if [ "$RESOURCE_GUARDED_ENV" != "1" ]; then
       -p "TasksMax=${RESOURCE_TASKS_MAX}" \
       -p "RuntimeMaxSec=${RESOURCE_RUNTIME_MAX_SEC}" \
       --setenv="AQSP_RESOURCE_GUARDED=1" \
+      --setenv="AQSP_COMPUTE_NODE_ID=${AQSP_COMPUTE_NODE_ID}" \
+      --setenv="RUNNER_ROOT=${RUNNER_ROOT}" --setenv="VENV=${VENV}" --setenv="OUT=${OUT}" \
+      --setenv="GRID_PROFILE=${GRID_PROFILE}" --setenv="LOOKBACK_YEARS=${LOOKBACK_YEARS}" \
+      --setenv="TIMEOUT_SEC=${TIMEOUT_SEC}" --setenv="BATCH_SIZE=${BATCH_SIZE}" \
+      --setenv="MIN_MEMORY_GIB=${MIN_MEMORY_GIB}" --setenv="START_DATE=${START_DATE}" \
+      --setenv="END_DATE=${END_DATE}" --setenv="NET_FEES=${NET_FEES}" \
+      --setenv="COVERAGE_MODE=${COVERAGE_MODE}" --setenv="LOAD_GUARD=${LOAD_GUARD}" \
+      --setenv="MAX_LOAD1=${MAX_LOAD1}" --setenv="LOAD_GUARD_WAIT_SEC=${LOAD_GUARD_WAIT_SEC}" \
+      --setenv="LOADAVG_PATH=${LOADAVG_PATH}" --setenv="MARK_READY=${MARK_READY}" \
+      --setenv="BACK_DIR=${BACK_DIR}" \
       bash "$0" "$@"
   fi
 fi

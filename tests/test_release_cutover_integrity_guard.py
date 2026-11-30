@@ -94,7 +94,10 @@ def test_no_unconditional_cutover_after_failed_step(script: Path) -> None:
     )
     assert rsync_i is not None, "rsync 未被 `if !` 包裹"
     # 该 if 块内必须有 exit
-    rsync_block = "\n".join(pre_lines[rsync_i : rsync_i + 6])
+    block_end = next(
+        i for i in range(rsync_i + 1, len(pre_lines)) if pre_lines[i].strip() == "fi"
+    )
+    rsync_block = "\n".join(pre_lines[rsync_i:block_end])
     assert re.search(r"exit\s+1", rsync_block), (
         "rsync 失败分支缺少 exit 1：失败后仍会切链"
     )

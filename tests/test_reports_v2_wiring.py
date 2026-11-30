@@ -34,6 +34,12 @@ def _fake_strategy_perf() -> dict:
 def test_write_daily_research_report_wires_inputs(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("AQSP_RUNTIME_DATA_ROOT", raising=False)
     monkeypatch.delenv("AQSP_DAILY_RESEARCH_REPORT", raising=False)
+    # The fallback-label contract must not depend on a developer's PIT cache.
+    from aqsp.data.industry_pit import IndustryPitSource
+    from aqsp.features import pit_enrichment
+
+    monkeypatch.setattr(pit_enrichment, "_DEFAULT_INDUSTRY_SOURCE", IndustryPitSource())
+    monkeypatch.setattr(pit_enrichment, "_cache_preload_attempted", True)
     args = Namespace(report=str(tmp_path / "latest.md"))
     picks = [
         _FakePick("600519", 0.9, "消费"),

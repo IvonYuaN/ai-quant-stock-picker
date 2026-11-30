@@ -56,3 +56,17 @@ def test_compute_nodes_registry_declares_fail_closed_workload_routes() -> None:
     assert routes["walkforward-gate"] == "shared_compute"
     assert routes["data-refresh"] == "online_service_bounded_ingest"
     assert routes["intraday"] == "online_service_bounded"
+
+
+def test_dispatch_target_matches_registered_endpoint() -> None:
+    runner = next(node for node in _load_registry()["nodes"] if node["id"] == "aqsp-runner")
+    for name in ("dispatch_gate.sh", "dispatch_variant_refresh.sh"):
+        script = (PROJECT_ROOT / "scripts" / "runner" / name).read_text(encoding="utf-8")
+        assert f'"$RUNNER_HOST" != "{runner["dispatch_ssh_destination"]}"' in script
+        assert f'"$RUNNER_PORT" != "{runner["dispatch_ssh_port"]}"' in script
+
+
+def test_local_workstation_is_not_an_automatic_runner() -> None:
+    workstation = _load_registry()["local_workstation"]
+    assert workstation["id"] == "local-mac"
+    assert workstation["automatic_heavy_dispatch"] is False
