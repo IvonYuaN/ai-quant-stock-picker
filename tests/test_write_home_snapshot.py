@@ -2816,13 +2816,17 @@ def test_write_home_snapshot_uses_today_for_intraday_during_market_hours(
     assert provider.runtime_dates == ["2026-07-10"]
 
 
-def test_snapshot_source_uses_intraday_provenance_for_completed_day(
+def test_snapshot_source_rejects_future_intraday_provenance_for_completed_day(
     monkeypatch, tmp_path
 ) -> None:
     status_path = tmp_path / "intraday_refresh_status.json"
     status_path.write_text(
         json.dumps(
             {
+                "task_id": "intraday",
+                "status": "completed",
+                "updated_at": "2026-07-09T14:00:00+08:00",
+                "freshness": {"provenance_status": "verified"},
                 "provenance": {
                     "requested_source": "online_first",
                     "actual_source": "tencent",
@@ -2845,10 +2849,56 @@ def test_snapshot_source_uses_intraday_provenance_for_completed_day(
         SimpleNamespace(), SimpleNamespace(source_status={}), selected_date="2026-07-09", task_id="intraday"
     )
 
-    assert source.effective == "tencent"
-    assert source.latest_trade_date == "2026-07-09"
+    assert source.effective == "未记录"
+    assert source.latest_trade_date == "未记录"
     assert source.lag_days == 0
-    assert source.status == "verified"
+    assert source.status == "未记录"
+
+
+def test_snapshot_source_uses_verified_provenance_when_ledger_has_placeholders(monkeypatch, tmp_path) -> None:
+    status_path = tmp_path / "intraday.json"
+    status_path.write_text(json.dumps({
+        "task_id": "intraday", "status": "partial_failed",
+        "updated_at": "2026-11-30T14:51:57+08:00",
+        "freshness": {"provenance_status": "verified"},
+        "provenance": {"actual_source": "tencent", "latest_trade_date": "2026-11-30"},
+    }))
+    monkeypatch.setenv("AQSP_INTRADAY_STATUS", str(status_path))
+    monkeypatch.setattr(write_home_snapshot, "now_shanghai", lambda: datetime.fromisoformat("2026-11-30T16:00:00+08:00"))
+    source = write_home_snapshot._snapshot_source(
+        SimpleNamespace(),
+        SimpleNamespace(source_status={"actual_source": "未记录", "data_latest_trade_date": "未记录"}),
+        selected_date="2026-11-30", task_id="intraday",
+    )
+    assert source.effective == "tencent"
+    assert source.latest_trade_date == "2026-11-30"
+    assert source.run_status == "partial_failed"
+    state = json.loads(status_path.read_text())
+    state["freshness"] = {"provenance_status": "unknown"}
+    status_path.write_text(json.dumps(state))
+    unverified = write_home_snapshot._snapshot_source(
+        SimpleNamespace(), SimpleNamespace(source_status={}),
+        selected_date="2026-11-30", task_id="intraday",
+    )
+    assert unverified.effective == "未记录"
+    assert unverified.latest_trade_date == "未记录"
+
+
+def test_snapshot_source_does_not_apply_prior_intraday_provenance_to_current_date(monkeypatch, tmp_path) -> None:
+    status_path = tmp_path / "intraday.json"
+    status_path.write_text(json.dumps({
+        "task_id": "intraday", "status": "completed", "updated_at": "2026-11-27T14:51:57+08:00",
+        "freshness": {"provenance_status": "verified"},
+        "provenance": {"actual_source": "tencent", "latest_trade_date": "2026-11-27"},
+    }))
+    monkeypatch.setenv("AQSP_INTRADAY_STATUS", str(status_path))
+    monkeypatch.setattr(write_home_snapshot, "now_shanghai", lambda: datetime.fromisoformat("2026-11-30T16:00:00+08:00"))
+    source = write_home_snapshot._snapshot_source(
+        SimpleNamespace(), SimpleNamespace(source_status={"data_latest_trade_date": "未记录"}),
+        selected_date="2026-11-30", task_id="intraday",
+    )
+    assert source.latest_trade_date == "未记录"
+    assert source.effective == "未记录"
 
 
 def test_snapshot_source_surfaces_latest_intraday_failure_over_old_run_status(

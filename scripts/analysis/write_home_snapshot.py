@@ -1729,11 +1729,8 @@ def _lag_days(value: object) -> int:
         return 0
 
 
-def _intraday_source_provenance() -> dict[str, object]:
-    """Read the latest bounded intraday provenance without fetching data."""
-    state = _read_json_object(
-        _runtime_json_path("AQSP_INTRADAY_STATUS", "data/intraday_refresh_status.json")
-    )
+def _intraday_source_provenance(state: dict[str, object]) -> dict[str, object]:
+    """Extract provenance from the same status observation as the run."""
     for field in ("provenance", "source_provenance"):
         value = state.get(field)
         if isinstance(value, dict):
@@ -1767,28 +1764,42 @@ def _snapshot_source(
     source_status = getattr(task_view, "source_status", {}) or {}
     if not isinstance(source_status, dict):
         source_status = {}
-    provenance = _intraday_source_provenance()
     intraday_state = _read_json_object(
         _runtime_json_path("AQSP_INTRADAY_STATUS", "data/intraday_refresh_status.json")
     )
+    provenance = _intraday_source_provenance(intraday_state)
     # A maintenance invocation can render another task's research. Attribute
     # the evidence to the resolved view, never to the writer's trigger name.
     selected_task = _text(getattr(task_view, "task_id", "")) or task_id or _text(getattr(runtime, "task_id", ""))
     same_runtime_task = bool(selected_task and _text(getattr(runtime, "task_id", "")) == selected_task)
     run = intraday_run(intraday_state, selected_date, current=now_shanghai()) if selected_task == "intraday" else None
-    if selected_task != "intraday":
+    freshness = intraday_state.get("freshness")
+    if (selected_task != "intraday" or not run or run.status == "unknown"
+            or not isinstance(freshness, dict) or freshness.get("provenance_status") != "verified"):
         provenance = {}
-    latest_trade_date = _first_text(
+    def known(*values: object) -> str:
+        return _first_text(*(value for value in values if _text(value) not in {"未记录", "-"}))
+
+    provenance_date = known(provenance.get("latest_trade_date"))
+    try:
+        if provenance_date and date.fromisoformat(provenance_date) > date.fromisoformat(selected_date):
+            provenance = {}
+    except ValueError:
+        provenance = {}
+    latest_trade_date = "未记录"
+    for candidate in (
         source_status.get("data_latest_trade_date"),
         provenance.get("latest_trade_date"),
         getattr(runtime, "data_latest_trade_date", "") if same_runtime_task else "",
-        "未记录",
-    )
-    completed_date = latest_completed_trading_day().isoformat()
-    if selected_date == completed_date and latest_trade_date > completed_date:
-        latest_trade_date = completed_date
+    ):
+        try:
+            if date.fromisoformat(_text(candidate)) <= date.fromisoformat(selected_date):
+                latest_trade_date = _text(candidate)
+                break
+        except ValueError:
+            continue
     return HomeSnapshotSource(
-        effective=_first_text(
+        effective=known(
             source_status.get("effective_source"),
             source_status.get("actual_source"),
             provenance.get("actual_source"),
@@ -1796,11 +1807,10 @@ def _snapshot_source(
             getattr(runtime, "effective_source", "") if same_runtime_task else "",
             getattr(runtime, "requested_source", "") if same_runtime_task else "",
             source_status.get("requested_source"),
-            "未记录",
-        ),
+        ) or "未记录",
         latest_trade_date=latest_trade_date,
         lag_days=_lag_days(
-            _first_text(
+            known(
                 source_status.get("lag_days"),
                 provenance.get("lag_days"),
                 getattr(runtime, "lag_days", "") if same_runtime_task else "",
