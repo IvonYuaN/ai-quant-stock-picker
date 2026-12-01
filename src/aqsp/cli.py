@@ -4350,6 +4350,18 @@ def _append_walkforward_diagnostics(report_lines: list[str], result: Any) -> Non
             "",
         ]
     )
+    # regime 判定来源显式落报告：hmm（有基准·HMM 制度判定）与
+    # fallback（无基准·20 日横截面均涨幅代理）是两种证据等级，不可混读。
+    # 2026-12-01：streaming gate 曾因 --benchmark-symbol 为空而 20 期全走
+    # fallback，其中 7 期被兜底代理判定「整期跳过」——该跳过权限已移除。
+    regime_sources = getattr(diagnostics, "regime_source_counts", ()) or ()
+    if regime_sources:
+        report_lines.insert(
+            len(report_lines) - 1,
+            "| regime 判定来源 | "
+            + "；".join(f"{source}×{count}期" for source, count in regime_sources)
+            + " |",
+        )
 
     if diagnostics.worst_symbols:
         report_lines.extend(

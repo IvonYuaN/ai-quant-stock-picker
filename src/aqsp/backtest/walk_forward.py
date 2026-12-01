@@ -227,6 +227,12 @@ class WalkForwardDiagnostics:
     worst_symbols: tuple[tuple[str, int, float, float], ...]
     exit_reason_counts: tuple[tuple[str, int], ...]
     not_executable_reason_counts: tuple[tuple[str, int], ...]
+    # regime 判定来源计数：``hmm`` = 有基准且 HMM 正常；``fallback`` = 无基准或
+    # HMM 异常退化到「20 日横截面均涨幅」分桶。**必须显式落产物** ——
+    # 2026-12-01 定位：streaming gate（`--benchmark-symbol` 为空）20 期全部走
+    # fallback，而 fallback 是唯一能返回「整期跳过」的分支 ⇒ 报告里 7/20 期
+    # 「熊市过滤跳过」其实是兜底代理判定，不是 HMM 制度判定。
+    regime_source_counts: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -292,6 +298,20 @@ class WalkForwardTester:
         self.n_variants = n_variants
         self.benchmark_symbol = benchmark_symbol
         self.crash_protection = crash_protection
+        # regime 判定来源计数（每次 run/run_streaming 开始时重置）。
+        self._regime_sources: dict[str, int] = {}
+
+    def _note_regime_source(self, source: str) -> None:
+        """记录本期 regime 判定来源（``hmm`` / ``fallback``）。
+
+        存在的理由：判定来源决定产物的**可解释性** —— HMM 制度判定与
+        「20 日横截面均涨幅 < -2%」的兜底代理判定是两种完全不同的证据等级，
+        但产物里此前**完全无法分辨**（报告只印「熊市过滤跳过 N 期」）。
+        """
+        self._regime_sources[source] = self._regime_sources.get(source, 0) + 1
+
+    def _reset_regime_sources(self) -> None:
+        self._regime_sources = {}
 
     def run(
         self,
@@ -300,6 +320,7 @@ class WalkForwardTester:
         end_date: Optional[str] = None,
     ) -> WalkForwardResult:
         normalized_data = self._prepare_data_views(data)
+        self._reset_regime_sources()
         all_dates = self._collect_all_dates(normalized_data)
         if not all_dates:
             raise ValueError("No data available")
@@ -404,7 +425,7 @@ class WalkForwardTester:
             deflated_sharpe=dsr,
             pbo=pbo,
             regime_winrates=regime_winrate_dict,
-            diagnostics=self._build_diagnostics(all_trades),
+            diagnostics=self._build_diagnostics(all_trades, self._regime_sources),
             deflated_sharpe_active=dsr_active,
         )
 
@@ -437,6 +458,7 @@ class WalkForwardTester:
         if min_frame_rows <= 0:
             raise ValueError("min_frame_rows must be positive")
 
+        self._reset_regime_sources()
         normalized_dates = sorted({str(value)[:10] for value in all_dates if value})
         if not normalized_dates:
             raise ValueError("No dates available for streaming walk-forward")
@@ -512,6 +534,8 @@ class WalkForwardTester:
                     as_of=train_end,
                 )
             else:
+                # 无基准帧：走兜底制度标签。🔴 兜底只给标签、不给「整期跳过」
+                # 权限（见 _fallback_market_regime_from_returns 的修复说明）。
                 market_returns: list[float] = []
                 for chunk in _chunks(ordered_symbols, batch_size):
                     batch = self._prepare_stream_batch(
@@ -527,6 +551,7 @@ class WalkForwardTester:
                 market_regime, regime_is_bear_filter = (
                     self._fallback_market_regime_from_returns(market_returns)
                 )
+                self._note_regime_source("fallback")
 
             candidate_train: dict[str, pd.DataFrame] = {}
             candidate_test: dict[str, pd.DataFrame] = {}
@@ -627,7 +652,7 @@ class WalkForwardTester:
                 regime: sum(values) / len(values)
                 for regime, values in sorted(regime_winrates.items())
             },
-            diagnostics=self._build_diagnostics(all_trades),
+            diagnostics=self._build_diagnostics(all_trades, self._regime_sources),
             deflated_sharpe_active=self._deflated_sharpe_active(
                 overall, periods_per_year
             ),
@@ -666,11 +691,26 @@ class WalkForwardTester:
     def _fallback_market_regime_from_returns(
         market_returns: Sequence[float],
     ) -> tuple[str, bool]:
+        """无基准（或 HMM 异常）时的**兜底制度标签**。
+
+        🔴 2026-12-01 修复：本函数**不再返回 ``True``**（即不再决定「整期跳过」）。
+
+        缺陷现场：streaming gate 命令 ``--benchmark-symbol`` 为空 ⇒ ``fixed_frames``
+        为空 ⇒ 每期走本兜底；而 HMM 主路径恒返回 ``False``，本兜底是**唯一**
+        能返回 ``True`` 的分支。于是「全样本近 20 日横截面均涨幅 < -2%」这个
+        粗糙代理判定，直接把整期空仓 —— 实测 gate 产物 ``skipped_periods=7/20``
+        全部出自这里，而生产侧市场择时早已按 #552 关闭。即：**回测里 35% 的
+        时间根本没跑策略，且这个决定从未被任何设计文档或阈值配置授权**。
+
+        修复原则：兜底判定的是「市场状态标签」（供 regime 权重调整用），它
+        **无权**决定「整期不开仓」。跳过整期是资金级决策，必须有显式授权
+        （阈值配置 + walk-forward 验证），不能由数据缺失路径顺手产生。
+        """
         if not market_returns:
             return "unknown", False
         average = sum(market_returns) / len(market_returns)
         if average < -0.02:
-            return "defensive_bear", True
+            return "defensive_bear", False
         if average < -0.005:
             return "defensive_bear", False
         if average < 0.005:
@@ -892,11 +932,13 @@ class WalkForwardTester:
                     detect_kwargs["as_of"] = as_of
                 context = detect_runtime_regime_context(signal_data, **detect_kwargs)
                 regime = canonicalize_regime(str(context.regime or "unknown"))
+                self._note_regime_source("hmm")
                 return regime, False
             except Exception:
                 # A malformed historical benchmark falls back to breadth rather
                 # than silently using data outside the training cutoff.
                 pass
+        self._note_regime_source("fallback")
         return self._fallback_market_regime(signal_data)
 
     def _select_stocks(
@@ -1007,7 +1049,10 @@ class WalkForwardTester:
         return float(np.std(returns))
 
     @staticmethod
-    def _build_diagnostics(trades: list[TradeResult]) -> WalkForwardDiagnostics:
+    def _build_diagnostics(
+        trades: list[TradeResult],
+        regime_sources: dict[str, int] | None = None,
+    ) -> WalkForwardDiagnostics:
         executable = [trade for trade in trades if trade.executable]
         not_executable = [trade for trade in trades if not trade.executable]
 
@@ -1048,6 +1093,7 @@ class WalkForwardTester:
             worst_symbols=worst_symbols,
             exit_reason_counts=tuple(sorted(exit_reason_counts.items())),
             not_executable_reason_counts=tuple(sorted(not_exec_reason_counts.items())),
+            regime_source_counts=tuple(sorted((regime_sources or {}).items())),
         )
 
     @staticmethod
