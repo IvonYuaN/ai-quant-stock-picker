@@ -99,8 +99,8 @@ def test_passed_modes_tagged_passed_and_others_not():
     for sid in ("P1", "P2", "P3", "P5", "P6"):
         assert mode_card.tag_of(STRATEGIES[sid]) == "❌已否证", \
             "%s 已被回测证伪/买点不可成交，不得标为过门或待验证" % sid
-    assert mode_card.tag_of(STRATEGIES["P4"]) == "⏳未过门", \
-        "P4 需要竞价额数据，现有库没有 ⇒ 只能标未过门，不能标否证（没测过 ≠ 测出为负）"
+    assert mode_card.tag_of(STRATEGIES["P4"]) == "❌已否证", \
+        "P4 高开半已测超额 −0.33%/t−5.69 ⇒ 判否证（加条件不能改符号）"
     assert not [s for s, spec in STRATEGIES.items()
                 if spec.get("evidence_state") == "passed"], \
         "当前无任何模式过门；若要升 passed，必须先证明买点可成交"
