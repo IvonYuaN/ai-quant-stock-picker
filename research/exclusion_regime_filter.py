@@ -227,7 +227,7 @@ def main(argv=None) -> int:
                 "median_excess_pct": round(med * 100, 4),
                 "ratio": round(ratio, 2),
                 "t": round(t, 2) if t else None,
-                "annual_excess_pct": round(annual, 2),
+                "annual_excess_pct": round(annual * 100, 2),
                 "pass": passed,
             }
 
