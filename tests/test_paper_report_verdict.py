@@ -60,16 +60,19 @@ def test_rejected_is_rendered_in_red_class():
 def test_report_table_shows_verdict_column(tmp_path, monkeypatch):
     """端到端：报告表格里必须同时有「假设」和「判决」两列内容。
 
-    用空账本渲染（六个 sleeve 全 0 笔）—— 这正是最容易骗人的状态：
-    所有数字列都是 `—`，唯一能说明方向的就是判决。
+    用空账本渲染 —— 这正是最容易骗人的状态：所有数字列都是 `—`，
+    唯一能说明方向的就是判决。
+
+    🔴 2026-12-01：P6 已停用 ⇒ 不在账本里 ⇒ 报告表格 5 行（4 已否证 + 1 未过门），
+    不是 6 行。停用的 sleeve 不出现在报告里 —— 它不跑、不记账、不占资金。
     """
     monkeypatch.setattr(pl, "LEDGER", tmp_path / "arena.json")
     pl.save(pl._blank())
     html = pr.render()
 
     assert "判决（已做的证据）" in html, "报告表格少了一列判决"
-    # 五个已否证 + 一个未验证
-    assert html.count("❌已否证") == 5
+    # 四个已否证 + 一个未验证（P6 已停用，不在账本里）
+    assert html.count("❌已否证") == 4
     assert html.count("⏳未过门") == 1
     # 假设文字仍然保留（判决不替代假设，两者都要）
     assert "情绪接力" in html
