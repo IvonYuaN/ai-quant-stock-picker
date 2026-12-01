@@ -117,6 +117,19 @@ def run_phase(phase: str, date: str | None = None, detection: dict | None = None
         if not detection:
             result["note"] = "无检测结果，跳过"
             return result
+        # 🔴 2026-12-01（⑥总敞口闸）：盘前结算昨日 t1_open 仓位 —— 用实时报价
+        # 把能卖的兑现掉（从 positions 移除），让 ingest 计数只看到今天的新仓位。
+        # 否则昨日 t1_open 仓位还在 positions 里 ⇒ 总敞口可达 2×max_positions。
+        pos_codes: set[str] = set()
+        for sid, spec in by_phase("board"):
+            if not spec.get("enabled", True):
+                continue
+            for p in led["sleeves"].get(sid, {}).get("positions", []):
+                if p.get("funded") and str(p.get("buy_date", "")) < today:
+                    pos_codes.add(str(p["code"]))
+        if pos_codes:
+            board_quotes = pm.fetch_quotes(sorted(pos_codes))
+            pl.pre_settle(led, board_quotes, today)
         hits = detection.get("all_hits", [])
         for sid, spec in by_phase("board"):
             # 🔴 2026-12-01：`enabled: False` 的 sleeve（P6）不再扫描 —— 已否证
@@ -157,6 +170,8 @@ def run_phase(phase: str, date: str | None = None, detection: dict | None = None
 
     ctx = {"phase": phase, "today": today, "yest_date": yest_date,
            "yest": yest_rows, "quotes": quotes}
+    # 🔴 2026-12-01（⑥总敞口闸）：盘前结算昨日 t1_open 仓位（用已取到的报价）
+    pl.pre_settle(led, quotes, today)
     for sid, spec in members:
         if not spec.get("enabled", True):
             continue
