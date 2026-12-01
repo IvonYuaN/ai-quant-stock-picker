@@ -97,10 +97,10 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     - T+1 合规：T 日收盘买入，T+1 日开盘卖出（今天买明天卖）
     """
     conn = sqlite3.connect(db_path)
-    # 获取当日所有股票的开盘/收盘
+    # 获取当日所有股票的开盘/收盘（用原始列 open/close，runner DB 的 open_qfq 大多 NULL）
     rows = conn.execute(
-        "SELECT ts_code, open_qfq, close_qfq FROM daily_qfq "
-        "WHERE trade_date = ? AND open_qfq > 0 AND close_qfq > 0",
+        "SELECT ts_code, open, close FROM daily_qfq "
+        "WHERE trade_date = ? AND open > 0 AND close > 0",
         (date_str.replace("-", ""),),
     ).fetchall()
     conn.close()
@@ -126,8 +126,8 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     conn = sqlite3.connect(db_path)
     prev_closes = {}
     for r in conn.execute(
-        "SELECT ts_code, close_qfq FROM daily_qfq "
-        "WHERE trade_date = ? AND close_qfq > 0",
+        "SELECT ts_code, close FROM daily_qfq "
+        "WHERE trade_date = ? AND close > 0",
         (prev_date,),
     ).fetchall():
         prev_closes[r[0]] = float(r[1])
@@ -178,8 +178,8 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     conn = sqlite3.connect(db_path)
     t1_opens = {}
     for r in conn.execute(
-        "SELECT ts_code, open_qfq FROM daily_qfq "
-        "WHERE trade_date = ? AND open_qfq > 0",
+        "SELECT ts_code, open FROM daily_qfq "
+        "WHERE trade_date = ? AND open > 0",
         (t1_open_date,),
     ).fetchall():
         t1_opens[r[0]] = float(r[1])
