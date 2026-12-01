@@ -509,14 +509,18 @@ def test_gate_line_explains_silence_when_nothing_passes(monkeypatch):
     🔴 `is_pushable` 闸门让盘中静默成为常态，但**静默本身不带正证据** ——
     老大分不清「今天没有可信推荐」和「推送链路坏了」。健康文件里的
     `skip_reasons` 是给我排查用的，不是给他看的。
+
+    🔴 2026-12-01：P6 已停用 ⇒ 总数从 6 变 5，且须注明「P6 已停用」。
     """
     for sid in STRATEGIES:
         monkeypatch.setitem(STRATEGIES[sid], "evidence_state", "rejected")
 
     line = mode_card.render_gate_line()
 
-    assert "0/%d" % len(STRATEGIES) in line, "要说清过门数/总数：%s" % line
+    enabled_count = sum(1 for s in STRATEGIES if not mode_card.is_disabled(s))
+    assert "0/%d" % enabled_count in line, "要说清过门数/总数（排除已停用）：%s" % line
     assert "不发推荐" in line, "要点明是闸门行为，不是故障：%s" % line
+    assert "P6 已停用" in line, "已停用 sleeve 必须单独注明，不能混进总数：%s" % line
 
 
 def test_gate_line_is_silent_when_a_mode_passes(monkeypatch):
@@ -524,3 +528,34 @@ def test_gate_line_is_silent_when_a_mode_passes(monkeypatch):
     monkeypatch.setitem(STRATEGIES["P3"], "evidence_state", "passed")
 
     assert mode_card.render_gate_line() == ""
+
+
+# ---------------- 已停用 sleeve（2026-12-01） ----------------
+
+def test_disabled_sleeve_is_never_pushable_even_if_passed(monkeypatch):
+    """🔴 `enabled: False` 是比 evidence_state 更高优先级的硬闸。
+
+    万一有人把 P6 的 evidence_state 误改为 passed，卡片侧仍然拦得住 ——
+    防御纵深：scan/ledger 可能忘了同步，卡片不能跟着漏。
+    """
+    monkeypatch.setitem(STRATEGIES["P6"], "evidence_state", "passed")
+    assert mode_card.is_disabled("P6"), "P6 应已停用"
+    assert not mode_card.is_pushable("P6"), "已停用的 sleeve 即使 evidence_state=passed 也不可推"
+
+    # 未停用的对照：同样 evidence_state=passed 就应该可推
+    monkeypatch.setitem(STRATEGIES["P3"], "evidence_state", "passed")
+    assert mode_card.is_pushable("P3"), "未停用的过门模式应当可推"
+
+
+def test_gate_line_excludes_disabled_from_total(monkeypatch):
+    """已停用 sleeve 不计入「过门 x/N」的 N —— 否则老大以为 6 个都在跑。"""
+    monkeypatch.setitem(STRATEGIES["P3"], "evidence_state", "passed")
+    line = mode_card.render_gate_line()
+    assert line == "", "有模式过门时 gate_line 应为空：%s" % line
+
+    # 全部不过门时，总数排除 P6
+    monkeypatch.setitem(STRATEGIES["P3"], "evidence_state", "rejected")
+    line = mode_card.render_gate_line()
+    enabled = sum(1 for s in STRATEGIES if not mode_card.is_disabled(s))
+    assert "0/%d" % enabled in line, "总数应排除已停用：%s" % line
+    assert "P6 已停用" in line
