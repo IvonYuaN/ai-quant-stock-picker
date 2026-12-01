@@ -1075,7 +1075,7 @@ def test_walkforward_keeps_zero_trade_periods_for_cscv_stability(monkeypatch) ->
     monkeypatch.setattr(
         tester,
         "_build_diagnostics",
-        lambda trades: WalkForwardDiagnostics(
+        lambda trades, regime_sources=None: WalkForwardDiagnostics(
             total_trades=len(trades),
             executable_trades=0,
             not_executable=0,
