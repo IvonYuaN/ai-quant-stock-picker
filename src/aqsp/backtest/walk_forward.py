@@ -186,6 +186,10 @@ class TradeResult:
     exit_reason: str
     market_regime: str = "unknown"
     executable: bool = True
+    # 扣成本前的毛收益（百分点）。None = 来源未记录（legacy/akquant 路径），
+    # 报告只在**全部可成交笔都有毛收益**时才印「毛/净/成本」拆分 ——
+    # 半已知口径比没有更糟（会诱导把 akquant 读数当毛口径读）。
+    gross_return_pct: float | None = None
 
 
 @dataclass(frozen=True)
@@ -233,6 +237,11 @@ class WalkForwardDiagnostics:
     # fallback，而 fallback 是唯一能返回「整期跳过」的分支 ⇒ 报告里 7/20 期
     # 「熊市过滤跳过」其实是兜底代理判定，不是 HMM 制度判定。
     regime_source_counts: tuple[tuple[str, int], ...] = ()
+    # 毛收益合计（百分点，扣成本前）。None = 可成交笔里存在未记录毛收益的笔
+    # （legacy/akquant 路径）⇒ 报告不印拆分，避免半已知口径被当全已知读。
+    gross_return_sum: float | None = None
+    # 净收益合计（与毛**同批笔**、同口径）。与毛同时已知才印拆分。
+    net_return_sum: float | None = None
 
 
 @dataclass(frozen=True)
@@ -889,7 +898,8 @@ class WalkForwardTester:
                 )
 
             fee_pct = self.fee_bps / 100
-            ret = (exit_price - entry_price) / entry_price * 100 - fee_pct
+            gross_pct = (exit_price - entry_price) / entry_price * 100
+            ret = gross_pct - fee_pct
             if self.sell_fee_bps is not None:
                 # net 口径：补卖出端佣金+印花税（legacy 缺口 13bp/笔）。
                 ret -= self.sell_fee_bps / 100
@@ -903,6 +913,7 @@ class WalkForwardTester:
                     entry_price=round(entry_price, 4),
                     exit_price=round(exit_price, 4),
                     return_pct=round(ret, 4),
+                    gross_return_pct=round(gross_pct, 4),
                     exit_reason=exit_reason,
                     market_regime=market_regime,
                     executable=True,
@@ -1059,7 +1070,8 @@ class WalkForwardTester:
         symbol_returns: dict[str, list[float]] = {}
         exit_reason_counts: dict[str, int] = {}
         not_exec_reason_counts: dict[str, int] = {}
-
+        gross_values = [t.gross_return_pct for t in executable if t.gross_return_pct is not None]
+        gross_known = len(gross_values) == len(executable)
         for trade in executable:
             symbol_returns.setdefault(trade.symbol, []).append(trade.return_pct)
             exit_reason_counts[trade.exit_reason] = (
@@ -1094,6 +1106,16 @@ class WalkForwardTester:
             exit_reason_counts=tuple(sorted(exit_reason_counts.items())),
             not_executable_reason_counts=tuple(sorted(not_exec_reason_counts.items())),
             regime_source_counts=tuple(sorted((regime_sources or {}).items())),
+            gross_return_sum=(
+                round(sum(gross_values), 4)
+                if gross_known and gross_values
+                else None
+            ),
+            net_return_sum=(
+                round(sum(t.return_pct for t in executable), 4)
+                if gross_known and gross_values
+                else None
+            ),
         )
 
     @staticmethod
