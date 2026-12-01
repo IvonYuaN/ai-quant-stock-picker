@@ -75,7 +75,10 @@ def _blank() -> dict:
                      "cost_round_trip": COST_ONE_WAY * 2,
                      "created_at": datetime.now(CST).isoformat(),
                      "note": "前向纸上交易，无回测成分"},
-            "sleeves": {sid: _new_sleeve(sid, spec) for sid, spec in STRATEGIES.items()}}
+            # 🔴 2026-12-01：`enabled: False` 的 sleeve（P6）不建账本 ——
+            # 已否证且与 P1 重复（同一笔交易占两个槽位），留记录不开新仓。
+            "sleeves": {sid: _new_sleeve(sid, spec) for sid, spec in STRATEGIES.items()
+                       if spec.get("enabled", True)}}
 
 
 def _migrate(old: dict) -> dict:
@@ -125,7 +128,11 @@ def load() -> dict:
             return _blank()
         if raw.get("meta", {}).get("version") == VERSION:
             # 补齐新增 sleeve（后续加策略不丢已有数据）
+            # 🔴 2026-12-01：已停用 sleeve（`enabled: False`）不补建 ——
+            # 老账本里已有的保留（历史记录），但新账本不再自动创建。
             for sid, spec in STRATEGIES.items():
+                if not spec.get("enabled", True):
+                    continue
                 raw["sleeves"].setdefault(sid, _new_sleeve(sid, spec))
                 _sync_rules(raw["sleeves"][sid], spec)
             return raw
