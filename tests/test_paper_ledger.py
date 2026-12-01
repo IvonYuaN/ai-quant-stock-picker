@@ -511,19 +511,41 @@ def _one_sig() -> list[dict]:
     return [{"code": "000001", "name": "平安银行", "price": 10.0}]
 
 
+def _pre_settle_quotes(normal: int = 0, locked: int = 0) -> dict:
+    """构造 pre_settle 用的报价：normal 只正常可卖、locked 只一字跌停卖不掉。
+    code 格式与 _fill_sleeve 一致（"60000%d" % i）。
+    🔴 normal 默认 0：调用 `_pre_settle_quotes(locked=5)` 时不应顺便生成 5 个
+    正常可卖的报价（否则会把 locked 测试的仓位全卖光）。
+    """
+    quotes = {}
+    for i in range(normal):
+        quotes["60000%d" % i] = {"o": 10.5, "ld": 0, "price": 10.5}
+    for i in range(locked):
+        idx = normal + i
+        quotes["60000%d" % idx] = {"o": 0, "ld": 9.0, "price": 9.0}  # 一字跌停
+    return quotes
+
+
 def test_t1_open_slots_are_freed_at_next_day_open(led):
-    """昨日尾盘仓位今日开盘已按开盘价兑现 ⇒ 14:45 再买时不该被它占着槽位。"""
+    """昨日尾盘仓位今日开盘已按开盘价兑现 ⇒ 14:45 再买时不该被它占着槽位。
+
+    🔴 2026-12-01（⑥总敞口闸）：pre_settle 提前把昨日 t1_open 仓位兑现（从
+    positions 移除），ingest 计数只看到 0 个 funded 仓位 ⇒ 可以买。
+    """
     _fill_sleeve(led, "P5")
+    pl.pre_settle(led, _pre_settle_quotes(normal=5), SELL_DAY)
+    assert len(led["sleeves"]["P5"]["positions"]) == 0, "pre_settle 应清空昨日仓位"
     r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late")
-    assert len(r["bought"]) == 1, "5 个槽位全被往日 t1_open 仓位占死 ⇒ P5 隔天才买一次"
+    assert len(r["bought"]) == 1, "pre_settle 清空后应可买"
     assert r["skipped"] == []
 
 
 def test_t1_open_locked_positions_still_hold_slots(led):
     """一字跌停卖不掉的仓位是真还在手上，必须继续占位 —— 不能假装卖了。"""
     _fill_sleeve(led, "P5")
-    locked = {"60000%d" % i for i in range(5)}
-    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late", locked_codes=locked)
+    pl.pre_settle(led, _pre_settle_quotes(locked=5), SELL_DAY)
+    assert len(led["sleeves"]["P5"]["positions"]) == 5, "locked 仓位应留在 positions"
+    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late")
     assert r["bought"] == []
     assert r["skipped"] == [{"code": "000001", "why": "仓位已满"}]
 
@@ -531,9 +553,27 @@ def test_t1_open_locked_positions_still_hold_slots(led):
 def test_t1_open_partially_locked_frees_only_the_sold_ones(led):
     """4 只卖不掉 + 1 只正常兑现 ⇒ 空出 1 个槽位，正好买 1 只。"""
     _fill_sleeve(led, "P5")
-    locked = {"60000%d" % i for i in range(4)}
-    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late", locked_codes=locked)
+    pl.pre_settle(led, _pre_settle_quotes(normal=1, locked=4), SELL_DAY)
+    assert len(led["sleeves"]["P5"]["positions"]) == 4, "1 只已兑现、4 只 locked 留下"
+    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late")
     assert len(r["bought"]) == 1
+
+
+def test_total_exposure_capped_at_max_positions(led):
+    """🔴 2026-12-01（⑥总敞口闸）：总敞口不得超过 max_positions。
+
+    旧行为：_holds_slot 把昨日 t1_open 仓位排除 ⇒ ingest 看到 0 个 funded
+    ⇒ 可以再买 5 只 ⇒ 总敞口 10 = 2×max_positions。
+    新行为：pre_settle 提前清掉昨日仓位；ingest 计数所有 funded 仓位。
+    若 positions 里已有 5 个 funded（locked 卖不掉），不能再买。
+    """
+    _fill_sleeve(led, "P5")  # 5 个 funded 仓位
+    pl.pre_settle(led, _pre_settle_quotes(locked=5), SELL_DAY)  # 全 locked，5 个留下
+    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late")
+    assert r["bought"] == [], "5 个 locked funded 仓位已满，不能再买"
+    assert r["skipped"] == [{"code": "000001", "why": "仓位已满"}]
+    funded_n = len([p for p in led["sleeves"]["P5"]["positions"] if p.get("funded")])
+    assert funded_n == 5, "总敞口 = 5 = max_positions（unfunded 信号不算敞口）"
 
 
 def test_t1_close_positions_keep_their_slots_intraday(led):
