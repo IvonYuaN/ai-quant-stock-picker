@@ -58,6 +58,15 @@ def tag_of(spec: dict) -> str:
 PUSHABLE_STATES = ("passed",)
 
 
+def is_disabled(sid: str) -> bool:
+    """该 sleeve 是否已被停用（`enabled: False`）。
+
+    🔴 2026-12-01：P6 已否证且与 P1 选出完全相同的票（同一笔交易占两个槽位），
+    老大授权停用。停用 = 不再扫描、不再开新仓、不再出现在任何推荐出口。
+    """
+    return not (STRATEGIES.get(sid) or {}).get("enabled", True)
+
+
 def is_pushable(sid: str) -> bool:
     """该模式是否允许出现在**推荐类**推送里（`passed` 才允许）。
 
@@ -65,7 +74,13 @@ def is_pushable(sid: str) -> bool:
     仍由 `paper_strategies` 定义，这里只决定「要不要让老大看到它的选股」。
     未过门 / 已否证 / 对照 三种状态一律不推 —— 包括「未过门」：
     没测过的东西推出去，等于让老大替我承担验证成本。
+
+    🔴 2026-12-01：`enabled: False` 的 sleeve 一律不可推，**即使 evidence_state
+    被误改为 passed** —— 停用是比证据状态更高优先级的硬闸。防御纵深：
+    万一有人改了注册表忘了同步 scan/ledger，卡片侧仍然拦得住。
     """
+    if is_disabled(sid):
+        return False
     return (STRATEGIES.get(sid) or {}).get("evidence_state") in PUSHABLE_STATES
 
 
@@ -77,15 +92,20 @@ def render_gate_line() -> str:
     老大分不清「今天没有可信推荐」和「推送链路坏了」。健康文件里写了
     `skip_reasons`，可那是给我排查用的，不是给他看的。
 
-    口径：
-    - 有模式过门 ⇒ 返回空串（有推荐时不需要解释「为什么没有」）。
-    - 全部不过门 ⇒ 说清总数与过门数，并点明「不发推荐」是**闸门行为**，不是故障。
+    🔴 2026-12-01：已停用 sleeve（P6）不计入总数，单独注明。
+    否则「0/6」会误导成「6 个模式都在跑但都没过门」，而事实是 5 个在跑、
+    1 个已停。口径要诚实：已停用的不是「没过门」，是「不跑了」。
     """
-    total = len(STRATEGIES)
-    passed = sum(1 for sid in STRATEGIES if is_pushable(sid))
+    enabled_sids = [sid for sid in STRATEGIES if not is_disabled(sid)]
+    disabled_sids = [sid for sid in STRATEGIES if is_disabled(sid)]
+    total = len(enabled_sids)
+    passed = sum(1 for sid in enabled_sids if is_pushable(sid))
     if passed:
         return ""
-    return "> 模式过门 %d/%d：其余未过门/已否证，盘中不发推荐" % (passed, total)
+    line = "> 模式过门 %d/%d：其余未过门/已否证，盘中不发推荐" % (passed, total)
+    if disabled_sids:
+        line += "（%s 已停用）" % "/".join(sorted(disabled_sids))
+    return line
 
 
 def mode_head(sid: str, spec: dict) -> str:
