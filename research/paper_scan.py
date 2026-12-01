@@ -119,6 +119,10 @@ def run_phase(phase: str, date: str | None = None, detection: dict | None = None
             return result
         hits = detection.get("all_hits", [])
         for sid, spec in by_phase("board"):
+            # 🔴 2026-12-01：`enabled: False` 的 sleeve（P6）不再扫描 —— 已否证
+            # 且与 P1 重复（同一笔交易占两个槽位）。
+            if not spec.get("enabled", True):
+                continue
             # 选股口径（全取 / 跳空 top_n）由注册表声明，这里不硬编码策略 id：
             # 新增一个打板 sleeve 只需在 STRATEGIES 里写 `board`/`top_n`，不用改本文件。
             got = board_signals(spec, hits)
@@ -154,6 +158,8 @@ def run_phase(phase: str, date: str | None = None, detection: dict | None = None
     ctx = {"phase": phase, "today": today, "yest_date": yest_date,
            "yest": yest_rows, "quotes": quotes}
     for sid, spec in members:
+        if not spec.get("enabled", True):
+            continue
         scan = spec["scan"]
         if scan is None:
             continue
