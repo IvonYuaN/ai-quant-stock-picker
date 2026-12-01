@@ -234,6 +234,14 @@ def summary(records: list[dict]) -> dict:
     excesses = [r["excess_pct"] for r in records]
     n = len(excesses)
     mean = sum(excesses) / n
+    if n < 2:
+        return {
+            "n_records": n,
+            "mean_excess_pct": round(mean, 4),
+            "t": None,
+            "annual_excess_pct": round(mean * 252 / STEP, 2),
+            "verdict": "INSUFFICIENT",
+        }
     std = math.sqrt(sum((x - mean) ** 2 for x in excesses) / (n - 1))
     t = mean / (std / math.sqrt(n)) if std > 1e-9 else None
     annual = mean * (252 / STEP)
@@ -255,6 +263,8 @@ def main(argv=None) -> int:
     ap.add_argument("--db", default="", help="SQLite 行情库路径")
     ap.add_argument("--date", default="", help="追踪日期（YYYY-MM-DD），不传则用今天")
     ap.add_argument("--backfill", action="store_true", help="回填历史（从 TRACK_START 到今天）")
+    ap.add_argument("--start", default="", help="回填起始日期（覆盖 TRACK_START）")
+    ap.add_argument("--end", default="", help="回填结束日期（覆盖今天）")
     ap.add_argument("--summary", action="store_true", help="只打印累积统计")
     args = ap.parse_args(argv)
 
@@ -271,12 +281,14 @@ def main(argv=None) -> int:
         return 0
 
     if args.backfill:
-        # 回填历史：从 TRACK_START 到今天，按 STEP 间隔
+        # 回填历史：从 TRACK_START（或 --start）到今天（或 --end），按 STEP 间隔
+        track_start = args.start or TRACK_START
+        track_end = args.end or _today()
         conn = sqlite3.connect(db_path)
         all_dates = [r[0] for r in conn.execute(
             "SELECT DISTINCT trade_date FROM daily_qfq "
             "WHERE trade_date >= ? AND trade_date <= ? ORDER BY trade_date",
-            (TRACK_START.replace("-", ""), _today().replace("-", "")),
+            (track_start.replace("-", ""), track_end.replace("-", "")),
         ).fetchall()]
         conn.close()
 
