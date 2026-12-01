@@ -443,14 +443,16 @@ def test_fdr_penalty_uses_planned_strategy_total():
 def test_overview_totals_all_sleeves(led):
     """组合总净值 = 所有 sleeve 之和，总收益率按 sleeve 数等分本金算。
 
-    🔴 这里断言的是 `len(pl.STRATEGIES)` 而不是写死 5：
-    写死数字时，每次新增一个 sleeve（11-22 加 P6）这条就会红一次，
-    然后就容易顺手把数字改成 6 —— 那只是让测试闭嘴，并没有真的在验「求和」这个性质。
+    🔴 2026-12-01：已停用 sleeve（P6）不建账本 ⇒ total_capital = 50000 而非 60000。
+    这里断言的是**启用的** sleeve 数，不是注册表总数 —— 否则停用一个模式
+    就要改测试数字，而测试应该验「求和」这个性质，不是验「有几个」。
     """
-    n = len(pl.STRATEGIES)
+    enabled = [sid for sid, spec in pl.STRATEGIES.items() if spec.get("enabled", True)]
+    n = len(enabled)
     ov = pl.overview(led)
 
-    assert {"P1", "P2", "P3", "P4", "P5", "P6"} <= set(pl.STRATEGIES)   # 防止有人误删
+    assert {"P1", "P2", "P3", "P4", "P5"} <= set(pl.STRATEGIES)   # 防止有人误删
+    assert "P6" in pl.STRATEGIES                                  # P6 仍在注册表，只是停用
     assert ov["total_capital"] == pytest.approx(pl.INITIAL_CAPITAL * n)
     assert ov["total_nav"] == pytest.approx(pl.INITIAL_CAPITAL * n)
     assert ov["total_ret_pct"] == 0.0
@@ -458,26 +460,32 @@ def test_overview_totals_all_sleeves(led):
 
 
 def test_new_sleeve_is_backfilled_into_existing_ledger():
-    """老账本里没有 P6 时，`load()` 必须把 P6 补进来且**不动**已有 sleeve 的钱。
+    """老账本里没有 P5 时，`load()` 必须把 P5 补进来且**不动**已有 sleeve 的钱。
 
     这是「加策略不丢历史」的前提：账本是逐步长出来的，新增 sleeve 只能 setdefault，
     绝不能重建整个账本（那会把 P1 已经记了几个月的成交抹掉）。
-    所以这里落一份**真的缺 P6** 的账本到隔离路径，再走真正的 `load()`——
+    所以这里落一份**真的缺 P5** 的账本到隔离路径，再走真正的 `load()`——
     而不是在测试里复刻一遍补齐逻辑（复刻的代码永远不会红）。
+
+    🔴 2026-12-01：P6 已停用 ⇒ `load()` 不补建 P6（新账本不自动创建已停用 sleeve）。
     """
     older = pl._blank()
-    older["sleeves"].pop("P6")
+    older["sleeves"].pop("P5")
+    # _blank() 已不创建 P6（已停用），无需 pop
     older["sleeves"]["P1"]["cash"] = 4321.0
     older["sleeves"]["P1"]["ingested"] = ["002579|2026-11-20|board"]
     pl.LEDGER.write_text(json.dumps(older, ensure_ascii=False), encoding="utf-8")
 
     reloaded = pl.load()
 
-    p6 = reloaded["sleeves"]["P6"]
-    assert p6["cash"] == pl.INITIAL_CAPITAL
-    assert p6["rules"]["phase"] == "board"
+    p5 = reloaded["sleeves"]["P5"]
+    assert p5["cash"] == pl.INITIAL_CAPITAL
+    assert p5["rules"]["phase"] == "late"
     assert reloaded["sleeves"]["P1"]["cash"] == 4321.0           # 老 sleeve 分文未动
     assert reloaded["sleeves"]["P1"]["ingested"] == ["002579|2026-11-20|board"]
+
+    # 🔴 P6 已停用：load() 不补建（新账本里没有 P6）
+    assert "P6" not in reloaded["sleeves"], "已停用 sleeve 不应被 load() 补建"
 
 
 # ---------------- 槽位：卖出时点 vs 落账时点 ----------------
