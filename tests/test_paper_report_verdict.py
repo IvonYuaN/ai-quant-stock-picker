@@ -105,12 +105,12 @@ def test_rejected_exposure_is_value_weighted_not_count_weighted():
     assert rx["sids"] == ["P1"]
 
 
-def test_passed_sleeve_is_not_counted_as_rejected():
-    """P4 是 unverified（未过门），不能混进「已否证」—— 否则这个数会虚高。"""
+def test_rejected_sleeve_is_counted_as_rejected():
+    """P4 高开半已测超额 −0.33%/t−5.69 ⇒ 判 rejected，必须计入「已否证」。"""
     rx = pr.rejected_exposure(_ov(P4=5000.0))
-    assert rx["rejected"] == 0.0
-    assert rx["rejected_pct"] == 0.0
-    assert rx["sids"] == []
+    assert rx["rejected"] == 5000.0
+    assert rx["rejected_pct"] == 100.0
+    assert rx["sids"] == ["P4"]
 
 
 def test_empty_book_says_nothing_instead_of_zero_percent():
@@ -124,7 +124,7 @@ def test_rejected_banner_names_every_rejected_sleeve():
     assert "66.3%" not in html          # 这个组合是 76.0%，防止照抄上一个用例
     assert "75.9%" in html
     assert "P1" in html and "P6" in html
-    assert "P4" not in html.split("（")[1].split("）")[0]   # 括号里只列被否证的
+    assert "P4" in html   # P4 已判 rejected，必须出现在否证横幅
 
 
 def test_rejected_banner_is_not_a_no_op_when_nothing_is_rejected():
