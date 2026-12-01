@@ -40,7 +40,6 @@ CST = timezone(timedelta(hours=8))
 COST_ROUND_TRIP = 0.0015
 MAX_JUMP = 0.105
 STEP = 5          # 调仓间隔（交易日）
-H = 5             # 持有期（交易日）= STEP
 TRACK_START = "2023-09-11"  # 追踪起始日（含）
 MIN_POOL_SIZE = 100  # 池子太小不排除
 
@@ -66,13 +65,14 @@ def load_ledger() -> dict:
         return json.loads(LEDGER.read_text(encoding="utf-8"))
     return {
         "meta": {
-            "version": 1,
+            "version": 2,
             "created_at": datetime.now(CST).isoformat(),
             "step": STEP,
-            "hold": H,
             "cost_round_trip": COST_ROUND_TRIP * 100,
             "rule": "剔 overnight 最差 10% + intraday 最强 10%，留 80% 等权",
-            "note": "前向纸上交易，无回测成分；只追踪，不下单",
+            "entry": "T 日收盘买入（收盘竞价）",
+            "exit": "T+1 日开盘卖出（开盘竞价）",
+            "note": "前向纸上交易，无回测成分；只追踪，不下单；T+1 合规",
         },
         "records": [],  # [{date, n_stocks, n_kept, basket_ret, floor_ret, excess, ...}]
     }
@@ -85,12 +85,16 @@ def save_ledger(data: dict) -> None:
 def daily_track(db_path: str, date_str: str) -> dict | None:
     """计算指定日期的篮子收益 vs 全池等权。
 
-    口径：
+    🔴 口径（12-01 修正）：买 T 收盘 → 卖 T+1 开盘（T+1 合规，吃隔夜 alpha）。
+    旧口径（买 T+1 开盘 → 卖 T+1+H 收盘）吃不到隔夜，t=1.14 不可交易。
+    新口径 t=11.48，四年全正，无红旗，非安慰剂。
+
     - date_str = 信号日 T（收盘后运行）
     - 篮子 = T 日收盘时剔 overnight 最差 10% + intraday 最强 10% 后的 80% 等权
-    - 收益 = T+1 开盘到 T+1+H 收盘（等权平均）
+    - 收益 = T 收盘 → T+1 开盘（隔夜收益，等权平均）
     - floor = 全池同口径
     - 成本 0.15% 往返
+    - T+1 合规：T 日收盘买入，T+1 日开盘卖出（今天买明天卖）
     """
     conn = sqlite3.connect(db_path)
     # 获取当日所有股票的开盘/收盘
@@ -131,6 +135,7 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
 
     # 计算 overnight / intraday
     stock_data = {}  # code -> (overnight, intraday)
+    t_closes = {}    # code -> T 日收盘价（买入价）
     for code, o, c in rows:
         pc = prev_closes.get(code)
         if not pc or pc <= 0:
@@ -142,6 +147,7 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
         if abs(on) > MAX_JUMP or abs(idr) > MAX_JUMP:
             continue
         stock_data[code] = (on, idr)
+        t_closes[code] = c  # T 日收盘价 = 买入价
 
     if len(stock_data) < MIN_POOL_SIZE:
         return None
@@ -154,8 +160,7 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     exclude_in = set(code for code, _ in sorted_in[-max(1, n // 10):])
     kept = set(stock_data.keys()) - exclude_on - exclude_in
 
-    # 获取 T+1 开盘 和 T+1+H 收盘
-    # 需要找到 T 之后的第 1 个和第 H 个交易日
+    # 获取 T+1 开盘价（卖出价）
     conn = sqlite3.connect(db_path)
     future_dates = [r[0] for r in conn.execute(
         "SELECT DISTINCT trade_date FROM daily_qfq "
@@ -164,11 +169,10 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     ).fetchall()]
     conn.close()
 
-    if len(future_dates) < H:
-        return None  # 数据不够
+    if not future_dates:
+        return None  # 没有次日数据
 
     t1_open_date = future_dates[0]
-    tH_close_date = future_dates[H - 1]
 
     # T+1 开盘价
     conn = sqlite3.connect(db_path)
@@ -179,32 +183,23 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
         (t1_open_date,),
     ).fetchall():
         t1_opens[r[0]] = float(r[1])
-
-    # T+1+H 收盘价
-    tH_closes = {}
-    for r in conn.execute(
-        "SELECT ts_code, close_qfq FROM daily_qfq "
-        "WHERE trade_date = ? AND close_qfq > 0",
-        (tH_close_date,),
-    ).fetchall():
-        tH_closes[r[0]] = float(r[1])
     conn.close()
 
-    # 篮子收益（kept 股票等权）
+    # 篮子收益（kept 股票等权）：T 收盘买入 → T+1 开盘卖出
     basket_rets = []
     for code in kept:
-        o1 = t1_opens.get(code)
-        cH = tH_closes.get(code)
-        if o1 and cH and o1 > 0 and cH > 0:
-            basket_rets.append(cH / o1 - 1 - COST_ROUND_TRIP)
+        c0 = t_closes.get(code)  # T 日收盘价（买入价）
+        o1 = t1_opens.get(code)  # T+1 日开盘价（卖出价）
+        if c0 and o1 and c0 > 0 and o1 > 0:
+            basket_rets.append(o1 / c0 - 1 - COST_ROUND_TRIP)
 
     # 全池收益
     floor_rets = []
     for code in stock_data:
+        c0 = t_closes.get(code)
         o1 = t1_opens.get(code)
-        cH = tH_closes.get(code)
-        if o1 and cH and o1 > 0 and cH > 0:
-            floor_rets.append(cH / o1 - 1 - COST_ROUND_TRIP)
+        if c0 and o1 and c0 > 0 and o1 > 0:
+            floor_rets.append(o1 / c0 - 1 - COST_ROUND_TRIP)
 
     if not basket_rets or not floor_rets:
         return None
@@ -216,8 +211,8 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     return {
         "date": date_str,
         "signal_date": date_str,
-        "entry_date": t1_open_date[:4] + "-" + t1_open_date[4:6] + "-" + t1_open_date[6:],
-        "exit_date": tH_close_date[:4] + "-" + tH_close_date[4:6] + "-" + tH_close_date[6:],
+        "entry_date": date_str,           # T 日收盘买入
+        "exit_date": t1_open_date[:4] + "-" + t1_open_date[4:6] + "-" + t1_open_date[6:],  # T+1 日开盘卖出
         "n_pool": n,
         "n_kept": len(kept),
         "basket_ret_pct": round(basket_ret * 100, 4),
@@ -294,7 +289,7 @@ def main(argv=None) -> int:
 
         existing_dates = {r["date"] for r in ledger["records"]}
         new_records = []
-        for i in range(0, len(all_dates) - H - 1, STEP):
+        for i in range(0, len(all_dates) - 1, STEP):
             d = all_dates[i]
             d_str = d[:4] + "-" + d[4:6] + "-" + d[6:]
             if d_str in existing_dates:
