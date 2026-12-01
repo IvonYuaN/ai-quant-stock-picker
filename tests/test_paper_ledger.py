@@ -443,14 +443,16 @@ def test_fdr_penalty_uses_planned_strategy_total():
 def test_overview_totals_all_sleeves(led):
     """组合总净值 = 所有 sleeve 之和，总收益率按 sleeve 数等分本金算。
 
-    🔴 这里断言的是 `len(pl.STRATEGIES)` 而不是写死 5：
-    写死数字时，每次新增一个 sleeve（11-22 加 P6）这条就会红一次，
-    然后就容易顺手把数字改成 6 —— 那只是让测试闭嘴，并没有真的在验「求和」这个性质。
+    🔴 2026-12-01：已停用 sleeve（P6）不建账本 ⇒ total_capital = 50000 而非 60000。
+    这里断言的是**启用的** sleeve 数，不是注册表总数 —— 否则停用一个模式
+    就要改测试数字，而测试应该验「求和」这个性质，不是验「有几个」。
     """
-    n = len(pl.STRATEGIES)
+    enabled = [sid for sid, spec in pl.STRATEGIES.items() if spec.get("enabled", True)]
+    n = len(enabled)
     ov = pl.overview(led)
 
-    assert {"P1", "P2", "P3", "P4", "P5", "P6"} <= set(pl.STRATEGIES)   # 防止有人误删
+    assert {"P1", "P2", "P3", "P4", "P5"} <= set(pl.STRATEGIES)   # 防止有人误删
+    assert "P6" in pl.STRATEGIES                                  # P6 仍在注册表，只是停用
     assert ov["total_capital"] == pytest.approx(pl.INITIAL_CAPITAL * n)
     assert ov["total_nav"] == pytest.approx(pl.INITIAL_CAPITAL * n)
     assert ov["total_ret_pct"] == 0.0
@@ -458,26 +460,32 @@ def test_overview_totals_all_sleeves(led):
 
 
 def test_new_sleeve_is_backfilled_into_existing_ledger():
-    """老账本里没有 P6 时，`load()` 必须把 P6 补进来且**不动**已有 sleeve 的钱。
+    """老账本里没有 P5 时，`load()` 必须把 P5 补进来且**不动**已有 sleeve 的钱。
 
     这是「加策略不丢历史」的前提：账本是逐步长出来的，新增 sleeve 只能 setdefault，
     绝不能重建整个账本（那会把 P1 已经记了几个月的成交抹掉）。
-    所以这里落一份**真的缺 P6** 的账本到隔离路径，再走真正的 `load()`——
+    所以这里落一份**真的缺 P5** 的账本到隔离路径，再走真正的 `load()`——
     而不是在测试里复刻一遍补齐逻辑（复刻的代码永远不会红）。
+
+    🔴 2026-12-01：P6 已停用 ⇒ `load()` 不补建 P6（新账本不自动创建已停用 sleeve）。
     """
     older = pl._blank()
-    older["sleeves"].pop("P6")
+    older["sleeves"].pop("P5")
+    # _blank() 已不创建 P6（已停用），无需 pop
     older["sleeves"]["P1"]["cash"] = 4321.0
     older["sleeves"]["P1"]["ingested"] = ["002579|2026-11-20|board"]
     pl.LEDGER.write_text(json.dumps(older, ensure_ascii=False), encoding="utf-8")
 
     reloaded = pl.load()
 
-    p6 = reloaded["sleeves"]["P6"]
-    assert p6["cash"] == pl.INITIAL_CAPITAL
-    assert p6["rules"]["phase"] == "board"
+    p5 = reloaded["sleeves"]["P5"]
+    assert p5["cash"] == pl.INITIAL_CAPITAL
+    assert p5["rules"]["phase"] == "late"
     assert reloaded["sleeves"]["P1"]["cash"] == 4321.0           # 老 sleeve 分文未动
     assert reloaded["sleeves"]["P1"]["ingested"] == ["002579|2026-11-20|board"]
+
+    # 🔴 P6 已停用：load() 不补建（新账本里没有 P6）
+    assert "P6" not in reloaded["sleeves"], "已停用 sleeve 不应被 load() 补建"
 
 
 # ---------------- 槽位：卖出时点 vs 落账时点 ----------------
@@ -503,19 +511,41 @@ def _one_sig() -> list[dict]:
     return [{"code": "000001", "name": "平安银行", "price": 10.0}]
 
 
+def _pre_settle_quotes(normal: int = 0, locked: int = 0) -> dict:
+    """构造 pre_settle 用的报价：normal 只正常可卖、locked 只一字跌停卖不掉。
+    code 格式与 _fill_sleeve 一致（"60000%d" % i）。
+    🔴 normal 默认 0：调用 `_pre_settle_quotes(locked=5)` 时不应顺便生成 5 个
+    正常可卖的报价（否则会把 locked 测试的仓位全卖光）。
+    """
+    quotes = {}
+    for i in range(normal):
+        quotes["60000%d" % i] = {"o": 10.5, "ld": 0, "price": 10.5}
+    for i in range(locked):
+        idx = normal + i
+        quotes["60000%d" % idx] = {"o": 0, "ld": 9.0, "price": 9.0}  # 一字跌停
+    return quotes
+
+
 def test_t1_open_slots_are_freed_at_next_day_open(led):
-    """昨日尾盘仓位今日开盘已按开盘价兑现 ⇒ 14:45 再买时不该被它占着槽位。"""
+    """昨日尾盘仓位今日开盘已按开盘价兑现 ⇒ 14:45 再买时不该被它占着槽位。
+
+    🔴 2026-12-01（⑥总敞口闸）：pre_settle 提前把昨日 t1_open 仓位兑现（从
+    positions 移除），ingest 计数只看到 0 个 funded 仓位 ⇒ 可以买。
+    """
     _fill_sleeve(led, "P5")
+    pl.pre_settle(led, _pre_settle_quotes(normal=5), SELL_DAY)
+    assert len(led["sleeves"]["P5"]["positions"]) == 0, "pre_settle 应清空昨日仓位"
     r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late")
-    assert len(r["bought"]) == 1, "5 个槽位全被往日 t1_open 仓位占死 ⇒ P5 隔天才买一次"
+    assert len(r["bought"]) == 1, "pre_settle 清空后应可买"
     assert r["skipped"] == []
 
 
 def test_t1_open_locked_positions_still_hold_slots(led):
     """一字跌停卖不掉的仓位是真还在手上，必须继续占位 —— 不能假装卖了。"""
     _fill_sleeve(led, "P5")
-    locked = {"60000%d" % i for i in range(5)}
-    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late", locked_codes=locked)
+    pl.pre_settle(led, _pre_settle_quotes(locked=5), SELL_DAY)
+    assert len(led["sleeves"]["P5"]["positions"]) == 5, "locked 仓位应留在 positions"
+    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late")
     assert r["bought"] == []
     assert r["skipped"] == [{"code": "000001", "why": "仓位已满"}]
 
@@ -523,9 +553,27 @@ def test_t1_open_locked_positions_still_hold_slots(led):
 def test_t1_open_partially_locked_frees_only_the_sold_ones(led):
     """4 只卖不掉 + 1 只正常兑现 ⇒ 空出 1 个槽位，正好买 1 只。"""
     _fill_sleeve(led, "P5")
-    locked = {"60000%d" % i for i in range(4)}
-    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late", locked_codes=locked)
+    pl.pre_settle(led, _pre_settle_quotes(normal=1, locked=4), SELL_DAY)
+    assert len(led["sleeves"]["P5"]["positions"]) == 4, "1 只已兑现、4 只 locked 留下"
+    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late")
     assert len(r["bought"]) == 1
+
+
+def test_total_exposure_capped_at_max_positions(led):
+    """🔴 2026-12-01（⑥总敞口闸）：总敞口不得超过 max_positions。
+
+    旧行为：_holds_slot 把昨日 t1_open 仓位排除 ⇒ ingest 看到 0 个 funded
+    ⇒ 可以再买 5 只 ⇒ 总敞口 10 = 2×max_positions。
+    新行为：pre_settle 提前清掉昨日仓位；ingest 计数所有 funded 仓位。
+    若 positions 里已有 5 个 funded（locked 卖不掉），不能再买。
+    """
+    _fill_sleeve(led, "P5")  # 5 个 funded 仓位
+    pl.pre_settle(led, _pre_settle_quotes(locked=5), SELL_DAY)  # 全 locked，5 个留下
+    r = pl.ingest(led, "P5", _one_sig(), SELL_DAY, "late")
+    assert r["bought"] == [], "5 个 locked funded 仓位已满，不能再买"
+    assert r["skipped"] == [{"code": "000001", "why": "仓位已满"}]
+    funded_n = len([p for p in led["sleeves"]["P5"]["positions"] if p.get("funded")])
+    assert funded_n == 5, "总敞口 = 5 = max_positions（unfunded 信号不算敞口）"
 
 
 def test_t1_close_positions_keep_their_slots_intraday(led):

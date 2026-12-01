@@ -75,7 +75,10 @@ def _blank() -> dict:
                      "cost_round_trip": COST_ONE_WAY * 2,
                      "created_at": datetime.now(CST).isoformat(),
                      "note": "前向纸上交易，无回测成分"},
-            "sleeves": {sid: _new_sleeve(sid, spec) for sid, spec in STRATEGIES.items()}}
+            # 🔴 2026-12-01：`enabled: False` 的 sleeve（P6）不建账本 ——
+            # 已否证且与 P1 重复（同一笔交易占两个槽位），留记录不开新仓。
+            "sleeves": {sid: _new_sleeve(sid, spec) for sid, spec in STRATEGIES.items()
+                       if spec.get("enabled", True)}}
 
 
 def _migrate(old: dict) -> dict:
@@ -125,7 +128,11 @@ def load() -> dict:
             return _blank()
         if raw.get("meta", {}).get("version") == VERSION:
             # 补齐新增 sleeve（后续加策略不丢已有数据）
+            # 🔴 2026-12-01：已停用 sleeve（`enabled: False`）不补建 ——
+            # 老账本里已有的保留（历史记录），但新账本不再自动创建。
             for sid, spec in STRATEGIES.items():
+                if not spec.get("enabled", True):
+                    continue
                 raw["sleeves"].setdefault(sid, _new_sleeve(sid, spec))
                 _sync_rules(raw["sleeves"][sid], spec)
             return raw
@@ -179,8 +186,14 @@ def ingest(led: dict, sid: str, signals: list[dict], date: str, phase: str,
         price = float(sig.get("price") or 0)
         if price <= 0:
             continue
+        # 🔴 2026-12-01（⑥总敞口闸）：计数所有 funded 仓位，不再用 _holds_slot。
+        # pre_settle 已在 ingest 之前把昨日 t1_open 仓位兑现（从 positions 移除），
+        # 所以这里看到的只有今天的新仓位 + 卖不掉的旧仓位（locked/停牌）。
+        # 旧行为用 _holds_slot 会把「昨日 t1_open 已卖但未落账」的仓位排除 ⇒
+        # 总敞口可达 2×max_positions。现在 pre_settle 提前清掉，计数全部 funded
+        # 即可封顶。
         slots_left = rules["max_positions"] - len(
-            [p for p in s["positions"] if _holds_slot(p, rules, date, locked)])
+            [p for p in s["positions"] if p.get("funded")])
         budget = min(s["cash"], s["capital"] * rules["position_pct"])
         shares = 0
         if slots_left > 0:
@@ -246,6 +259,48 @@ def _bench(d1: str, d2: str) -> float | None:
         return _pm.bench_between(d1, d2)
     except Exception:
         return None
+
+
+def pre_settle(led: dict, quotes: dict, date: str) -> list[dict]:
+    """盘前结算 t1_open 仓位 —— 在 ingest 之前调用，用实时报价把昨日 t1_open 仓位兑现。
+
+    🔴 2026-12-01（⑥总敞口闸）：`settle()` 只在 15:05 跑，但 board/late 时点在其之前
+    ⇒ 昨日 t1_open 仓位还在 `positions` 里。若不提前清掉，`ingest` 会把它们算进
+    总敞口 ⇒ 可达 2×max_positions（P1 实际 7 笔 vs 名义 5）。
+
+    `pre_settle` 在 ingest 之前用实时报价把能卖的 t1_open 仓位兑现掉（从 positions
+    移除），让 ingest 计数时只看到今天的新仓位 ⇒ 总敞口被 max_positions 封顶。
+
+    只处理 t1_open：t1_close 的仓位盘中不该卖（要拿到收盘）。
+    一字跌停 / 无报价的仓位卖不掉 ⇒ 留在 positions，继续占位。
+    """
+    closed = []
+    for sid, s in led["sleeves"].items():
+        rules = s["rules"]
+        if rules["exit"] != "t1_open":
+            continue
+        remain, done = [], []
+        for p in s["positions"]:
+            if p["buy_date"] >= date or not p.get("funded"):
+                remain.append(p)
+                continue
+            q = quotes.get(p["code"])
+            if not q:
+                remain.append(p)             # 无报价（停牌），继续持有
+                continue
+            o = float(q.get("o") or 0)
+            ld = float(q.get("ld") or 0)
+            px = float(q.get("price") or 0)
+            if ld > 0 and px > 0 and px <= ld * 1.002:
+                remain.append(p)             # 一字跌停，卖不掉
+                continue
+            if o > 0:
+                done.append(_close(s, p, o, date, "次日开盘兑现(pre-settle)"))
+            else:
+                remain.append(p)
+        s["positions"] = remain
+        closed.extend([{"sleeve": sid, **c} for c in done])
+    return closed
 
 
 def settle(led: dict, snap_rows: dict, date: str) -> list[dict]:
