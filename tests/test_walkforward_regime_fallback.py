@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import pandas as pd
+import pytest
 
 from aqsp.backtest.walk_forward import WalkForwardTester
 
@@ -225,3 +226,104 @@ def test_report_omits_regime_row_without_counts() -> None:
     lines: list[str] = []
     _append_walkforward_diagnostics(lines, _StubResult())
     assert "regime 判定来源" not in "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 毛/净拆分（#703）：「净收益」到底是策略没有能力，还是成本吃掉了？
+# 此前只有一条算术（129 笔 × 43bp ≈ 18.5%），没有逐笔背书 —— 产物现在直接带毛收益。
+# ---------------------------------------------------------------------------
+
+
+def test_trade_records_gross_before_fees() -> None:
+    """单笔交易的毛收益 = 扣费前的价格收益，且与净的差 = 费用。"""
+    tester = _streaming_tester()
+    frames = _flat_frames()
+    dates = sorted({d for f in frames.values() for d in f["date"]})
+
+    def load_batch(chunk, train_start, test_end):  # noqa: ARG001
+        return {s: frames[s] for s in chunk}
+
+    result = tester.run_streaming(list(frames), load_batch, dates)
+
+    # periods 不带 trades；用诊断的毛/净合计验证口径一致性
+    assert result.diagnostics.gross_return_sum is not None
+    assert result.diagnostics.net_return_sum is not None
+    cost = result.diagnostics.gross_return_sum - result.diagnostics.net_return_sum
+    # 每笔成本恒为 fee_bps（3bp）⇒ 合计成本 = 3bp × 笔数
+    assert cost == pytest.approx(0.03 * result.diagnostics.executable_trades)
+
+
+def test_diagnostics_gross_net_split_matches_trades() -> None:
+    """诊断的毛/净合计必须等于同批可成交笔的逐笔和（口径一致才可印）。"""
+    from aqsp.backtest.walk_forward import TradeResult
+
+    trades = [
+        TradeResult("000001", "d1", "d2", "d3", 10.0, 11.0, 6.9, "hold", executable=True,
+                    gross_return_pct=10.0),
+        TradeResult("000002", "d1", "d2", "d3", 10.0, 9.0, -4.1, "stop", executable=True,
+                    gross_return_pct=-4.0),
+    ]
+    diag = WalkForwardTester._build_diagnostics(trades)
+    assert diag.gross_return_sum == pytest.approx(6.0)
+    assert diag.net_return_sum == pytest.approx(2.8)
+
+
+def test_diagnostics_omits_split_when_gross_unknown() -> None:
+    """legacy/akquant 笔无毛收益 ⇒ 不印拆分（半已知口径不得当全已知读）。"""
+    from aqsp.backtest.walk_forward import TradeResult
+
+    trades = [
+        TradeResult("000001", "d1", "d2", "d3", 10.0, 11.0, 6.9, "hold", executable=True),
+    ]
+    diag = WalkForwardTester._build_diagnostics(trades)
+    assert diag.gross_return_sum is None
+    assert diag.net_return_sum is None
+
+
+def test_report_renders_gross_net_rows() -> None:
+    """报告印「毛/净/成本」三行 —— 成本合计不再靠算术推。"""
+    from aqsp.cli import _append_walkforward_diagnostics
+
+    class _StubDiagnostics:
+        total_trades = 2
+        executable_trades = 2
+        not_executable = 0
+        worst_symbols = ()
+        exit_reason_counts = ()
+        not_executable_reason_counts = ()
+        regime_source_counts = ()
+        gross_return_sum = 6.0
+        net_return_sum = 2.8
+
+    class _StubResult:
+        diagnostics = _StubDiagnostics()
+
+    lines: list[str] = []
+    _append_walkforward_diagnostics(lines, _StubResult())
+    rendered = "\n".join(lines)
+    assert "毛收益合计（扣成本前·按笔） | +6.00%" in rendered
+    assert "净收益合计（按笔） | +2.80%" in rendered
+    assert "成本合计（毛−净·按笔） | +3.20%" in rendered
+
+
+def test_report_omits_gross_net_when_unknown() -> None:
+    """无毛收益（旧产物/akquant）⇒ 不印拆分行，不得伪造。"""
+    from aqsp.cli import _append_walkforward_diagnostics
+
+    class _StubDiagnostics:
+        total_trades = 2
+        executable_trades = 2
+        not_executable = 0
+        worst_symbols = ()
+        exit_reason_counts = ()
+        not_executable_reason_counts = ()
+        regime_source_counts = ()
+
+    class _StubResult:
+        diagnostics = _StubDiagnostics()
+
+    lines: list[str] = []
+    _append_walkforward_diagnostics(lines, _StubResult())
+    rendered = "\n".join(lines)
+    assert "毛收益合计" not in rendered
+    assert "成本合计" not in rendered

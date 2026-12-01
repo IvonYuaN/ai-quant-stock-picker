@@ -4355,13 +4355,25 @@ def _append_walkforward_diagnostics(report_lines: list[str], result: Any) -> Non
     # 2026-12-01：streaming gate 曾因 --benchmark-symbol 为空而 20 期全走
     # fallback，其中 7 期被兜底代理判定「整期跳过」——该跳过权限已移除。
     regime_sources = getattr(diagnostics, "regime_source_counts", ()) or ()
+    gross_sum = getattr(diagnostics, "gross_return_sum", None)
+    net_sum = getattr(diagnostics, "net_return_sum", None)
+    extra_rows: list[str] = []
     if regime_sources:
-        report_lines.insert(
-            len(report_lines) - 1,
+        extra_rows.append(
             "| regime 判定来源 | "
             + "；".join(f"{source}×{count}期" for source, count in regime_sources)
-            + " |",
+            + " |"
         )
+    # 毛/净拆分（同一批可成交笔）：「净 −11.82%」到底是策略没有能力，还是
+    # 成本吃掉了？129 笔 × 43bp ≈ 18.5% 成本的量级判断此前**只有一条算式**，
+    # 没有逐笔背书 —— 现在产物直接带毛收益，报告不必再靠算术推。
+    if gross_sum is not None and net_sum is not None:
+        extra_rows.append(f"| 毛收益合计（扣成本前·按笔） | {gross_sum:+.2f}% |")
+        extra_rows.append(f"| 净收益合计（按笔） | {net_sum:+.2f}% |")
+        extra_rows.append(f"| 成本合计（毛−净·按笔） | {gross_sum - net_sum:+.2f}% |")
+    # 一次性按序插入（逐个 insert(len-1) 会把顺序反过来）。
+    for row in extra_rows:
+        report_lines.insert(len(report_lines) - 1, row)
 
     if diagnostics.worst_symbols:
         report_lines.extend(
