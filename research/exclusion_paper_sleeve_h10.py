@@ -278,10 +278,11 @@ def main(argv=None) -> int:
         conn = sqlite3.connect(db_path)
         # 从最近往前找第一个 T 使得 T+H 存在
         all_dates = [r[0] for r in conn.execute(
-            "SELECT DISTINCT trade_date FROM daily_qfq ORDER BY trade_date DESC"
+            "SELECT DISTINCT trade_date FROM daily_qfq ORDER BY trade_date"
         ).fetchall()]
         conn.close()
         date_str = None
+        # 从最近往前找第一个 T 使得 T+H 存在
         for i in range(len(all_dates) - 1, -1, -1):
             t_raw = all_dates[i]
             # 检查 t_raw + H 是否存在
