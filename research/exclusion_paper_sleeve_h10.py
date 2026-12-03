@@ -2,17 +2,15 @@
 """排除过滤器 H=10 paper sleeve —— 前向验证基础设施（多日持有版）。
 
 与 exclusion_paper_sleeve.py 的区别：
-- overnight sleeve: T 收盘买入 → T+1 开盘卖出（1 日持有）
-- H=10 sleeve: T+1 开盘买入 → T+1+10 收盘卖出（10 日持有）
+- overnight sleeve: T 收盘买入 → T+1 开盘卖出（1 日持有，吃隔夜 alpha）
+- H=10 sleeve: T 收盘买入 → T+H 收盘卖出（H 日持有，close-to-close 口径）
 
 信号相同：T 日收盘时剔 overnight 最差 10% + intraday 最强 10%，留 80% 等权。
 调仓：STEP=5 日间隔。
-T+1 合规：T 日收盘知情，T+1 开盘买，T+1+10 收盘卖。
+T+1 合规：T 收盘买，T+H 收盘卖（H≥1 ⇒ 卖出日 ≥ T+1）。
 
-前向验证协议：
-- 每 STEP 日调仓一次
-- 记录每笔交易的篮子收益 vs 全池等权
-- 累积 20+ 个调仓期后统计 t 值
+口径与 exclusion_walkforward_h10.py 一致（close-to-close），
+验证 H=10 walk-forward（t=4.13, 年化+7.03%）能否前向复现。
 """
 from __future__ import annotations
 
@@ -98,7 +96,7 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
 
     # 计算 overnight / intraday
     stock_data: dict[str, tuple[float, float]] = {}
-    t_opens: dict[str, float] = {}  # T+1 开盘价（买入价）
+    t_closes: dict[str, float] = {}  # T 日收盘价（买入价）
     for code, o, c in rows:
         pc = prev_closes.get(code)
         if not pc or pc <= 0:
@@ -110,6 +108,7 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
         if abs(on) > MAX_JUMP or abs(idr) > MAX_JUMP:
             continue
         stock_data[code] = (on, idr)
+        t_closes[code] = c  # T 日收盘价（买入价）
 
     if len(stock_data) < MIN_POOL_SIZE:
         conn.close()
@@ -123,38 +122,21 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     exclude_in = set(code for code, _ in sorted_in[-max(1, n // 10):])
     kept = set(stock_data.keys()) - exclude_on - exclude_in
 
-    # T+1 日期（买入日）
-    future_dates = [r[0] for r in conn.execute(
-        "SELECT DISTINCT trade_date FROM daily_qfq "
-        "WHERE trade_date > ? ORDER BY trade_date LIMIT 1",
-        (date_str.replace("-", ""),),
-    ).fetchall()]
-    if not future_dates:
-        conn.close()
-        return None
-    t1_date = future_dates[0]
+    # T 日收盘价 = 买入价（close-to-close 口径）
+    # T+H 收盘价 = 卖出价
 
-    # T+1 开盘价（买入价）
-    t1_opens = {}
-    for r in conn.execute(
-        "SELECT ts_code, open FROM daily_qfq "
-        "WHERE trade_date = ? AND open > 0",
-        (t1_date,),
-    ).fetchall():
-        t1_opens[r[0]] = float(r[1])
-
-    # T+1+H 日期（卖出日）
+    # T+H 日期（卖出日）
     sell_dates = [r[0] for r in conn.execute(
         "SELECT DISTINCT trade_date FROM daily_qfq "
         "WHERE trade_date > ? ORDER BY trade_date LIMIT 1 OFFSET ?",
-        (t1_date, H - 1),
+        (date_str.replace("-", ""), H - 1),
     ).fetchall()]
     if not sell_dates:
         conn.close()
         return None
     sell_date = sell_dates[0]
 
-    # T+1+H 收盘价（卖出价）
+    # T+H 收盘价（卖出价）
     sell_closes = {}
     for r in conn.execute(
         "SELECT ts_code, close FROM daily_qfq "
@@ -165,21 +147,22 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
 
     conn.close()
 
-    # 篮子收益：T+1 开盘买 → T+1+H 收盘卖
+    # 篮子收益：T 收盘买入 → T+H 收盘卖出（close-to-close，与 walk-forward 口径一致）
+    # T+1 合规：T 收盘买，T+H 收盘卖（H≥1 ⇒ 卖出日 ≥ T+1）
     basket_rets = []
     for code in kept:
-        o1 = t1_opens.get(code)   # T+1 开盘（买入价）
-        c2 = sell_closes.get(code)  # T+1+H 收盘（卖出价）
-        if o1 and c2 and o1 > 0 and c2 > 0:
-            basket_rets.append(c2 / o1 - 1 - COST_ROUND_TRIP)
+        c0 = t_closes.get(code)    # T 日收盘（买入价）
+        cH = sell_closes.get(code)  # T+H 日收盘（卖出价）
+        if c0 and cH and c0 > 0 and cH > 0:
+            basket_rets.append(cH / c0 - 1 - COST_ROUND_TRIP)
 
     # 全池收益
     floor_rets = []
     for code in stock_data:
-        o1 = t1_opens.get(code)
-        c2 = sell_closes.get(code)
-        if o1 and c2 and o1 > 0 and c2 > 0:
-            floor_rets.append(c2 / o1 - 1 - COST_ROUND_TRIP)
+        c0 = t_closes.get(code)
+        cH = sell_closes.get(code)
+        if c0 and cH and c0 > 0 and cH > 0:
+            floor_rets.append(cH / c0 - 1 - COST_ROUND_TRIP)
 
     if not basket_rets or not floor_rets:
         return None
@@ -191,8 +174,8 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     return {
         "date": date_str,
         "signal_date": date_str,
-        "entry_date": _fmt_date(t1_date),
-        "exit_date": _fmt_date(sell_date),
+        "entry_date": date_str,           # T 日收盘买入
+        "exit_date": _fmt_date(sell_date),  # T+H 日收盘卖出
         "n_pool": n,
         "n_kept": len(kept),
         "basket_ret_pct": round(basket_ret * 100, 4),
