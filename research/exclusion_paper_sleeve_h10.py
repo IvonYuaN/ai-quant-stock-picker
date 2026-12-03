@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""排除过滤器 H=10 paper sleeve —— 前向验证基础设施（多日持有版）。
+
+与 exclusion_paper_sleeve.py 的区别：
+- overnight sleeve: T 收盘买入 → T+1 开盘卖出（1 日持有）
+- H=10 sleeve: T+1 开盘买入 → T+1+10 收盘卖出（10 日持有）
+
+信号相同：T 日收盘时剔 overnight 最差 10% + intraday 最强 10%，留 80% 等权。
+调仓：STEP=5 日间隔。
+T+1 合规：T 日收盘知情，T+1 开盘买，T+1+10 收盘卖。
+
+前向验证协议：
+- 每 STEP 日调仓一次
+- 记录每笔交易的篮子收益 vs 全池等权
+- 累积 20+ 个调仓期后统计 t 值
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sqlite3
+import sys
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LEDGER = HERE / "exclusion_sleeve_h10.json"
+CST = timezone(timedelta(hours=8))
+
+COST_ROUND_TRIP = 0.0015
+MAX_JUMP = 0.105
+STEP = 5          # 调仓间隔（交易日）
+H = 10            # 持有期（交易日）
+TRACK_START = "2023-09-11"
+MIN_POOL_SIZE = 100
+
+
+def _tstat(vals: list[float]) -> tuple[float | None, float, int]:
+    n = len(vals)
+    if n < 2:
+        return None, 0.0, n
+    mean = sum(vals) / n
+    var = sum((v - mean) ** 2 for v in vals) / (n - 1)
+    std = math.sqrt(var)
+    t = mean / (std / math.sqrt(n)) if std > 1e-9 else None
+    return t, std, n
+
+
+def load_ledger() -> dict:
+    if LEDGER.exists():
+        return json.loads(LEDGER.read_text(encoding="utf-8"))
+    return {"meta": {}, "records": []}
+
+
+def save_ledger(led: dict) -> None:
+    LEDGER.write_text(json.dumps(led, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _fmt_date(raw: str) -> str:
+    return f"{raw[:4]}-{raw[4:6]}-{raw[6:]}"
+
+
+def daily_track(db_path: str, date_str: str) -> dict | None:
+    """记录一个调仓期：T 日信号 → T+1 开盘买 → T+1+H 收盘卖。"""
+    conn = sqlite3.connect(db_path)
+
+    # T 日所有股票的开盘/收盘
+    rows = conn.execute(
+        "SELECT ts_code, open, close FROM daily_qfq "
+        "WHERE trade_date = ? AND open > 0 AND close > 0",
+        (date_str.replace("-", ""),),
+    ).fetchall()
+
+    if len(rows) < MIN_POOL_SIZE:
+        conn.close()
+        return None
+
+    # T-1 收盘（算 overnight）
+    prev_rows = conn.execute(
+        "SELECT trade_date FROM daily_qfq WHERE trade_date < ? "
+        "GROUP BY trade_date ORDER BY trade_date DESC LIMIT 1",
+        (date_str.replace("-", ""),),
+    ).fetchall()
+    if not prev_rows:
+        conn.close()
+        return None
+    prev_date = prev_rows[0][0]
+
+    prev_closes = {}
+    for r in conn.execute(
+        "SELECT ts_code, close FROM daily_qfq "
+        "WHERE trade_date = ? AND close > 0",
+        (prev_date,),
+    ).fetchall():
+        prev_closes[r[0]] = float(r[1])
+
+    # 计算 overnight / intraday
+    stock_data: dict[str, tuple[float, float]] = {}
+    t_opens: dict[str, float] = {}  # T+1 开盘价（买入价）
+    for code, o, c in rows:
+        pc = prev_closes.get(code)
+        if not pc or pc <= 0:
+            continue
+        o = float(o)
+        c = float(c)
+        on = o / pc - 1
+        idr = c / o - 1
+        if abs(on) > MAX_JUMP or abs(idr) > MAX_JUMP:
+            continue
+        stock_data[code] = (on, idr)
+
+    if len(stock_data) < MIN_POOL_SIZE:
+        conn.close()
+        return None
+
+    # 排除法
+    sorted_on = sorted(stock_data.items(), key=lambda x: x[1][0])
+    sorted_in = sorted(stock_data.items(), key=lambda x: x[1][1])
+    n = len(stock_data)
+    exclude_on = set(code for code, _ in sorted_on[:max(1, n // 10)])
+    exclude_in = set(code for code, _ in sorted_in[-max(1, n // 10):])
+    kept = set(stock_data.keys()) - exclude_on - exclude_in
+
+    # T+1 日期（买入日）
+    future_dates = [r[0] for r in conn.execute(
+        "SELECT DISTINCT trade_date FROM daily_qfq "
+        "WHERE trade_date > ? ORDER BY trade_date LIMIT 1",
+        (date_str.replace("-", ""),),
+    ).fetchall()]
+    if not future_dates:
+        conn.close()
+        return None
+    t1_date = future_dates[0]
+
+    # T+1 开盘价（买入价）
+    t1_opens = {}
+    for r in conn.execute(
+        "SELECT ts_code, open FROM daily_qfq "
+        "WHERE trade_date = ? AND open > 0",
+        (t1_date,),
+    ).fetchall():
+        t1_opens[r[0]] = float(r[1])
+
+    # T+1+H 日期（卖出日）
+    sell_dates = [r[0] for r in conn.execute(
+        "SELECT DISTINCT trade_date FROM daily_qfq "
+        "WHERE trade_date > ? ORDER BY trade_date LIMIT 1 OFFSET ?",
+        (t1_date, H - 1),
+    ).fetchall()]
+    if not sell_dates:
+        conn.close()
+        return None
+    sell_date = sell_dates[0]
+
+    # T+1+H 收盘价（卖出价）
+    sell_closes = {}
+    for r in conn.execute(
+        "SELECT ts_code, close FROM daily_qfq "
+        "WHERE trade_date = ? AND close > 0",
+        (sell_date,),
+    ).fetchall():
+        sell_closes[r[0]] = float(r[1])
+
+    conn.close()
+
+    # 篮子收益：T+1 开盘买 → T+1+H 收盘卖
+    basket_rets = []
+    for code in kept:
+        o1 = t1_opens.get(code)   # T+1 开盘（买入价）
+        c2 = sell_closes.get(code)  # T+1+H 收盘（卖出价）
+        if o1 and c2 and o1 > 0 and c2 > 0:
+            basket_rets.append(c2 / o1 - 1 - COST_ROUND_TRIP)
+
+    # 全池收益
+    floor_rets = []
+    for code in stock_data:
+        o1 = t1_opens.get(code)
+        c2 = sell_closes.get(code)
+        if o1 and c2 and o1 > 0 and c2 > 0:
+            floor_rets.append(c2 / o1 - 1 - COST_ROUND_TRIP)
+
+    if not basket_rets or not floor_rets:
+        return None
+
+    basket_ret = sum(basket_rets) / len(basket_rets)
+    floor_ret = sum(floor_rets) / len(floor_rets)
+    excess = basket_ret - floor_ret
+
+    return {
+        "date": date_str,
+        "signal_date": date_str,
+        "entry_date": _fmt_date(t1_date),
+        "exit_date": _fmt_date(sell_date),
+        "n_pool": n,
+        "n_kept": len(kept),
+        "basket_ret_pct": round(basket_ret * 100, 4),
+        "floor_ret_pct": round(floor_ret * 100, 4),
+        "excess_pct": round(excess * 100, 4),
+    }
+
+
+def summary(records: list[dict]) -> dict:
+    if not records:
+        return {"error": "no records"}
+    excesses = [r["excess_pct"] for r in records]
+    n = len(excesses)
+    mean = sum(excesses) / n
+    if n < 2:
+        return {
+            "n_records": n,
+            "mean_excess_pct": round(mean, 4),
+            "t": None,
+            "annual_excess_pct": round(mean * 252 / STEP, 2),
+            "verdict": "INSUFFICIENT",
+        }
+    std = math.sqrt(sum((x - mean) ** 2 for x in excesses) / (n - 1))
+    t = mean / (std / math.sqrt(n)) if std > 1e-9 else None
+    annual = mean * (252 / STEP)
+    ratio = abs(mean / sorted(excesses)[n // 2]) if sorted(excesses)[n // 2] != 0 else float("inf")
+
+    return {
+        "n_records": n,
+        "mean_excess_pct": round(mean, 4),
+        "std_excess_pct": round(std, 4),
+        "t": round(t, 2) if t else None,
+        "annual_excess_pct": round(annual, 2),
+        "mean_median_ratio": round(ratio, 2),
+        "first_date": records[0]["date"],
+        "last_date": records[-1]["date"],
+        "verdict": "ALPHA" if (mean > 0 and t is not None and t >= 2.0 and ratio <= 1.5) else "INSUFFICIENT",
+    }
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--db", default="", help="SQLite 行情库路径")
+    ap.add_argument("--date", default="", help="追踪日期（YYYY-MM-DD）")
+    ap.add_argument("--backfill", action="store_true", help="回填历史")
+    ap.add_argument("--start", default="", help="回填起始日期")
+    ap.add_argument("--end", default="", help="回填结束日期")
+    ap.add_argument("--summary", action="store_true", help="只打印累积统计")
+    args = ap.parse_args(argv)
+
+    db_path = args.db or str(Path.home() / "A股量化分析数据" / "astocks_raw.db")
+    if not Path(db_path).exists():
+        print(f"DB not found: {db_path}", file=sys.stderr)
+        return 2
+
+    ledger = load_ledger()
+
+    if args.summary:
+        s = summary(ledger["records"])
+        print(json.dumps(s, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.backfill:
+        track_start = args.start or TRACK_START
+        track_end = args.end or datetime.now(CST).strftime("%Y-%m-%d")
+        conn = sqlite3.connect(db_path)
+        all_dates = [r[0] for r in conn.execute(
+            "SELECT DISTINCT trade_date FROM daily_qfq "
+            "WHERE trade_date >= ? AND trade_date <= ? ORDER BY trade_date",
+            (track_start.replace("-", ""), track_end.replace("-", "")),
+        ).fetchall()]
+        conn.close()
+
+        existing_dates = {r["date"] for r in ledger["records"]}
+        new_records = []
+        for i in range(0, len(all_dates) - 1, STEP):
+            d = all_dates[i]
+            d_str = _fmt_date(d)
+            if d_str in existing_dates:
+                continue
+            rec = daily_track(db_path, d_str)
+            if rec:
+                new_records.append(rec)
+                print(f"  {d_str}: basket={rec['basket_ret_pct']:+.4f}%  "
+                      f"floor={rec['floor_ret_pct']:+.4f}%  "
+                      f"excess={rec['excess_pct']:+.4f}%")
+
+        ledger["records"].extend(new_records)
+        ledger["meta"]["last_updated"] = datetime.now(CST).strftime("%Y-%m-%d")
+        save_ledger(ledger)
+        print(f"\n回填 {len(new_records)} 条记录，总 {len(ledger['records'])} 条")
+        s = summary(ledger["records"])
+        print(f"累积统计: {json.dumps(s, ensure_ascii=False)}")
+        return 0
+
+    # 单日记账：用 DB 倒数第二个交易日（T+1 = 最新日）
+    if args.date:
+        date_str = args.date
+    else:
+        conn = sqlite3.connect(db_path)
+        rows = conn.execute(
+            "SELECT DISTINCT trade_date FROM daily_qfq ORDER BY trade_date DESC LIMIT 2"
+        ).fetchall()
+        conn.close()
+        if len(rows) < 2:
+            print("DB 交易日不足 2 天", file=sys.stderr)
+            return 2
+        raw = rows[1][0]
+        date_str = _fmt_date(raw)
+        print(f"DB 最新: {_fmt_date(rows[0][0])}（T+1+H），记录 {date_str}（T）")
+
+    rec = daily_track(db_path, date_str)
+    if rec is None:
+        print(f"无法记录 {date_str}（数据不足或池子太小）", file=sys.stderr)
+        return 1
+
+    existing_dates = {r["date"] for r in ledger["records"]}
+    if date_str not in existing_dates:
+        ledger["records"].append(rec)
+        ledger["meta"]["last_updated"] = datetime.now(CST).strftime("%Y-%m-%d")
+        save_ledger(ledger)
+
+    print(f"{date_str}: basket={rec['basket_ret_pct']:+.4f}%  "
+          f"floor={rec['floor_ret_pct']:+.4f}%  "
+          f"excess={rec['excess_pct']:+.4f}%  "
+          f"(n_kept={rec['n_kept']}/{rec['n_pool']})")
+
+    s = summary(ledger["records"])
+    print(f"累积: n={s['n_records']}, mean={s['mean_excess_pct']:+.4f}%, "
+          f"t={s['t']}, 年化={s['annual_excess_pct']:+.2f}%")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
