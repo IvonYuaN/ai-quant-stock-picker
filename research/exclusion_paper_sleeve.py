@@ -164,8 +164,8 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     conn = sqlite3.connect(db_path)
     future_dates = [r[0] for r in conn.execute(
         "SELECT DISTINCT trade_date FROM daily_qfq "
-        "WHERE trade_date > ? AND trade_date <= ? ORDER BY trade_date",
-        (date_str.replace("-", ""), "20260909"),
+        "WHERE trade_date > ? ORDER BY trade_date LIMIT 1",
+        (date_str.replace("-", ""),),
     ).fetchall()]
     conn.close()
 
@@ -309,21 +309,21 @@ def main(argv=None) -> int:
         print(f"累积统计: {json.dumps(s, ensure_ascii=False)}")
         return 0
 
-    # 单日记账：默认用 DB 里最新交易日（今天的数据可能还没入库）
+    # 单日记账：默认用 DB 里**倒数第二个**交易日（T+1 = 最新日有数据）
     if args.date:
         date_str = args.date
     else:
         conn = sqlite3.connect(db_path)
-        row = conn.execute(
-            "SELECT MAX(trade_date) FROM daily_qfq"
-        ).fetchone()
+        rows = conn.execute(
+            "SELECT DISTINCT trade_date FROM daily_qfq ORDER BY trade_date DESC LIMIT 2"
+        ).fetchall()
         conn.close()
-        if not row or not row[0]:
-            print("DB 为空，无法确定日期", file=sys.stderr)
+        if len(rows) < 2:
+            print("DB 交易日不足 2 天，无法确定 T 和 T+1", file=sys.stderr)
             return 2
-        raw = row[0]
+        raw = rows[1][0]  # 倒数第二个 = T，rows[0] = T+1
         date_str = f"{raw[:4]}-{raw[4:6]}-{raw[6:]}"
-        print(f"DB 最新交易日: {date_str}")
+        print(f"DB 最新交易日: {rows[0][0][:4]}-{rows[0][0][4:6]}-{rows[0][0][6:]}（T+1），记录 {date_str}（T）")
     rec = daily_track(db_path, date_str)
     if rec is None:
         print(f"无法记录 {date_str}（数据不足或池子太小）", file=sys.stderr)
