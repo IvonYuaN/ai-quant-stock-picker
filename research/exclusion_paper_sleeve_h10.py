@@ -271,21 +271,34 @@ def main(argv=None) -> int:
         print(f"累积统计: {json.dumps(s, ensure_ascii=False)}")
         return 0
 
-    # 单日记账：用 DB 倒数第二个交易日（T+1 = 最新日）
+    # 单日记账：找最新的 T 使得 T+H 存在（DB 可能缺最近 H 天数据）
     if args.date:
         date_str = args.date
     else:
         conn = sqlite3.connect(db_path)
-        rows = conn.execute(
-            "SELECT DISTINCT trade_date FROM daily_qfq ORDER BY trade_date DESC LIMIT 2"
-        ).fetchall()
+        # 从最近往前找第一个 T 使得 T+H 存在
+        all_dates = [r[0] for r in conn.execute(
+            "SELECT DISTINCT trade_date FROM daily_qfq ORDER BY trade_date DESC"
+        ).fetchall()]
         conn.close()
-        if len(rows) < 2:
-            print("DB 交易日不足 2 天", file=sys.stderr)
+        date_str = None
+        for i in range(len(all_dates) - 1, -1, -1):
+            t_raw = all_dates[i]
+            # 检查 t_raw + H 是否存在
+            conn = sqlite3.connect(db_path)
+            future = conn.execute(
+                "SELECT DISTINCT trade_date FROM daily_qfq "
+                "WHERE trade_date > ? ORDER BY trade_date LIMIT 1 OFFSET ?",
+                (t_raw, H - 1),
+            ).fetchall()
+            conn.close()
+            if future:
+                date_str = _fmt_date(t_raw)
+                break
+        if not date_str:
+            print("DB 中没有 T+H 都存在的日期", file=sys.stderr)
             return 2
-        raw = rows[1][0]
-        date_str = _fmt_date(raw)
-        print(f"DB 最新: {_fmt_date(rows[0][0])}（T+1+H），记录 {date_str}（T）")
+        print(f"DB 最新可记录: {date_str}（T），T+H={_fmt_date(future[0][0])}")
 
     rec = daily_track(db_path, date_str)
     if rec is None:
