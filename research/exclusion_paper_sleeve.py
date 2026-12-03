@@ -309,8 +309,21 @@ def main(argv=None) -> int:
         print(f"累积统计: {json.dumps(s, ensure_ascii=False)}")
         return 0
 
-    # 单日记账
-    date_str = args.date or _today()
+    # 单日记账：默认用 DB 里最新交易日（今天的数据可能还没入库）
+    if args.date:
+        date_str = args.date
+    else:
+        conn = sqlite3.connect(db_path)
+        row = conn.execute(
+            "SELECT MAX(trade_date) FROM daily_qfq"
+        ).fetchone()
+        conn.close()
+        if not row or not row[0]:
+            print("DB 为空，无法确定日期", file=sys.stderr)
+            return 2
+        raw = row[0]
+        date_str = f"{raw[:4]}-{raw[4:6]}-{raw[6:]}"
+        print(f"DB 最新交易日: {date_str}")
     rec = daily_track(db_path, date_str)
     if rec is None:
         print(f"无法记录 {date_str}（数据不足或池子太小）", file=sys.stderr)
