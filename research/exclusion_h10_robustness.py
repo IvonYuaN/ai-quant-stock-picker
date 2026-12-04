@@ -52,13 +52,18 @@ def board_of(code: str) -> str:
 
 
 def main(argv=None) -> int:
+    global H
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--db", default="", help="SQLite 行情库路径")
     ap.add_argument("--symbols-file", default="", help="股票池文件")
     ap.add_argument("--start", default="20230910")
     ap.add_argument("--end", default="20260909")
+    ap.add_argument("--horizon", type=int, default=10, help="持有期（默认 10）")
+    ap.add_argument("--top-n", type=int, default=0,
+                    help="按成交额截断前 N 只（0=不截断）。H=20 形态需配 500")
     ap.add_argument("--out", default="", help="输出 JSON 路径")
     args = ap.parse_args(argv)
+    H = args.horizon  # noqa: F841  (global 已在函数头声明)
 
     db_path = args.db or str(Path.home() / "A股量化分析数据" / "astocks_raw.db")
     if not Path(db_path).exists():
@@ -142,7 +147,9 @@ def main(argv=None) -> int:
         for day_stocks, fwd in signal_days:
             pool = [c for c in fwd if c in day_stocks
                     and (boards is None or board_of(c) in boards)]
-            if len(pool) < 100:
+            if args.top_n and len(pool) > args.top_n:
+                pool = sorted(pool, key=lambda x: day_stocks[x][1], reverse=True)[:args.top_n]
+            if len(pool) < 30:
                 continue
             n = len(pool)
             k = max(1, n // 10)

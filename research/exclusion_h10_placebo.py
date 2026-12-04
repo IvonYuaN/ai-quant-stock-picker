@@ -43,15 +43,23 @@ def _tstat(vals: list[float]) -> tuple[float | None, float, int]:
 
 
 def main(argv=None) -> int:
+    global H
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--db", default="", help="SQLite 行情库路径")
     ap.add_argument("--symbols-file", default="", help="股票池文件")
     ap.add_argument("--start", default="20230910")
     ap.add_argument("--end", default="20260909")
+    ap.add_argument("--horizon", type=int, default=10, help="持有期（默认 10）")
+    ap.add_argument("--top-n", type=int, default=0,
+                    help="按成交额截断前 N 只（0=不截断）。H=20 形态需配 500")
+    ap.add_argument("--high-pct", type=float, default=33.3,
+                    help="底池取成交额前百分之几（0=全池）")
     ap.add_argument("--n-placebo", type=int, default=N_PLACEBO)
     ap.add_argument("--seed", type=int, default=20261204)
     ap.add_argument("--out", default="", help="输出 JSON 路径")
     args = ap.parse_args(argv)
+    global H
+    H = args.horizon
 
     db_path = args.db or str(Path.home() / "A股量化分析数据" / "astocks_raw.db")
     if not Path(db_path).exists():
@@ -77,7 +85,7 @@ def main(argv=None) -> int:
         ph = ",".join("?" * len(batch))
         conn = sqlite3.connect(db_path)
         batch_rows = conn.execute(
-            f"SELECT ts_code, trade_date, open_qfq, close_qfq FROM daily_qfq "
+            f"SELECT ts_code, trade_date, open_qfq, close_qfq, volume FROM daily_qfq "
             f"WHERE ts_code IN ({ph}) AND trade_date >= ? AND trade_date <= ? "
             f"ORDER BY ts_code, trade_date",
             batch + [args.start, args.end]).fetchall()
@@ -85,9 +93,12 @@ def main(argv=None) -> int:
         all_rows.extend(batch_rows)
 
     by_code: dict[str, list] = defaultdict(list)
-    for code, date, o, c in all_rows:
+    turnover_by_date: dict[str, dict[str, float]] = defaultdict(dict)
+    for code, date, o, c, v in all_rows:
         if o and c and o > 0 and c > 0:
             by_code[code].append((date, float(o), float(c)))
+            if v:
+                turnover_by_date[date][code] = float(v) * float(c)
 
     all_dates = sorted({d for v in by_code.values() for d, _, _ in v})
     date_idx = {d: i for i, d in enumerate(all_dates)}
@@ -120,10 +131,24 @@ def main(argv=None) -> int:
     for (code, d), rets in stock_rets.items():
         by_date[d][code] = rets
 
+    # 底池：高流动性档（按当日成交额）+ 可选 top-N 截断。
+    # turnover 用 volume×close 近似（amount 列全 NULL）。
     for i in range(0, len(all_dates) - H - 1, STEP):
         signal_date = all_dates[i]
-        day_stocks = by_date.get(signal_date, {})
+        day_stocks = dict(by_date.get(signal_date, {}))
         if len(day_stocks) < 100:
+            continue
+        if args.high_pct > 0:
+            turns = turnover_by_date.get(signal_date, {})
+            ranked = sorted(day_stocks, key=lambda c: turns.get(c, 0.0))
+            keep = max(1, int(round(len(ranked) * args.high_pct / 100.0)))
+            pool_hi = set(ranked[len(ranked) - keep:])
+            day_stocks = {c: r for c, r in day_stocks.items() if c in pool_hi}
+            if args.top_n and len(day_stocks) > args.top_n:
+                top = sorted(day_stocks, key=lambda c: turns.get(c, 0.0),
+                             reverse=True)[: args.top_n]
+                day_stocks = {c: day_stocks[c] for c in top}
+        if len(day_stocks) < 50:
             continue
         fwd: dict[str, float] = {}
         for code in day_stocks:
