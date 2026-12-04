@@ -1,0 +1,29 @@
+{
+  "probe": "exclusion_h20_nav_v3",
+  "step": 5,
+  "horizon": 20,
+  "n_slots": 4,
+  "top_n": 500,
+  "high_pct": 33.3,
+  "cost_round_trip_pct": 0.15,
+  "reconcile_tolerance_pct": 2.0,
+  "kept": {
+    "nav_end": 1.0336,
+    "nav_theory": 1.1502,
+    "cagr": 0.0115,
+    "mdd": -0.3623,
+    "n_periods": 141,
+    "n_days": 726,
+    "err": 0.1014
+  },
+  "floor": {
+    "nav_end": 0.8891,
+    "nav_theory": 0.9973,
+    "cagr": -0.04,
+    "mdd": -0.4168,
+    "n_periods": 141,
+    "n_days": 726,
+    "err": 0.1085
+  },
+  "reconciled": false
+}

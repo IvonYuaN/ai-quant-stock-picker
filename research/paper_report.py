@@ -89,8 +89,11 @@ def rejected_exposure(ov: dict, specs=None) -> dict:
             "rejected_pct": r["pct"], "sids": list(r["sids"])}
 
 
-def _rejected_html(ov: dict) -> str:
-    comp = exposure_by_verdict(ov)
+def _rejected_html(ov: dict, specs=None) -> str:
+    # specs 可注入：测试需要构造「部分 rejected / 部分 unverified」的场景，
+    # 但 P4 已判 rejected 之后真实策略表里已不存在 unverified 的 sleeve，
+    # 不注入就无法覆盖「其余 X%」那条分支（等于让分支长期无测试保护）。
+    comp = exposure_by_verdict(ov, specs)
     if comp["total"] <= 0:
         return ""
     by = comp["by_state"]

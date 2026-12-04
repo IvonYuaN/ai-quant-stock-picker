@@ -92,7 +92,7 @@ def main(argv=None) -> int:
 
     sym_file = args.symbols_file
     if sym_file and Path(sym_file).exists():
-        codes = [l.strip() for l in Path(sym_file).read_text().splitlines() if l.strip()]
+        codes = [line.strip() for line in Path(sym_file).read_text().splitlines() if line.strip()]
     else:
         conn = sqlite3.connect(db_path)
         rows = conn.execute(
@@ -158,8 +158,6 @@ def main(argv=None) -> int:
 
         wf_start = TRAIN_DAYS + PURGE_DAYS  # 跳过初始 train + purge
         while wf_start + TEST_DAYS < len(all_dates):
-            train_start = 0
-            train_end = wf_start
             test_start = wf_start + PURGE_DAYS
             test_end = min(wf_start + PURGE_DAYS + TEST_DAYS, len(all_dates) - H - 1)
 

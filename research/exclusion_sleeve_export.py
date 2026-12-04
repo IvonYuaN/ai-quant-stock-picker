@@ -15,7 +15,7 @@ import argparse
 import json
 import math
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -114,8 +114,8 @@ def print_summary(s: dict) -> None:
     print("=" * 60)
     print(f"窗口: {m['first_date']} ~ {m['last_date']}  ({m['n_records']} 条记录)")
     print(f"调仓: STEP={STEP} 日  |  成本: 0.15% 往返")
-    print(f"口径: T日收盘买 → T+1开盘卖 (T+1合规)")
-    print(f"规则: 剔 overnight最差10% + intraday最强10%, 留80%等权")
+    print("口径: T日收盘买 → T+1开盘卖 (T+1合规)")
+    print("规则: 剔 overnight最差10% + intraday最强10%, 留80%等权")
     print("-" * 60)
     print(f"均值超额: {m['mean_excess_pct']:+.4f}%/期")
     print(f"中位超额: {m['median_excess_pct']:+.4f}%/期")

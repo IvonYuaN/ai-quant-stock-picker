@@ -1,0 +1,53 @@
+{
+  "probe": "exclusion_horizon_sensitivity",
+  "window": "20230910~20260909",
+  "cost_round_trip_pct": 0.15,
+  "step": 5,
+  "results": {
+    "3": {
+      "horizon": 3,
+      "step": 5,
+      "n_periods": 129,
+      "mean_excess_pct": 0.0727,
+      "median_excess_pct": 0.0894,
+      "ratio": 0.81,
+      "t": 3.85,
+      "annual_excess_pct": 3.67,
+      "pass": true
+    },
+    "5": {
+      "horizon": 5,
+      "step": 5,
+      "n_periods": 129,
+      "mean_excess_pct": 0.0806,
+      "median_excess_pct": 0.1068,
+      "ratio": 0.76,
+      "t": 3.39,
+      "annual_excess_pct": 4.06,
+      "pass": true
+    },
+    "10": {
+      "horizon": 10,
+      "step": 5,
+      "n_periods": 128,
+      "mean_excess_pct": 0.1175,
+      "median_excess_pct": 0.137,
+      "ratio": 0.86,
+      "t": 3.75,
+      "annual_excess_pct": 5.92,
+      "pass": true
+    },
+    "20": {
+      "horizon": 20,
+      "step": 5,
+      "n_periods": 126,
+      "mean_excess_pct": 0.1008,
+      "median_excess_pct": 0.1633,
+      "ratio": 0.62,
+      "t": 2.12,
+      "annual_excess_pct": 5.08,
+      "pass": true
+    }
+  },
+  "verdict": "PASS"
+}

@@ -210,7 +210,7 @@ def main(argv=None) -> int:
         "probe": "exclusion_component_test",
         "window": f"{args.start}~{args.end}",
         "cost_round_trip_pct": COST_ROUND_TRIP * 100,
-        "results": {f"s{s}_{l}": r for (s, l), r in results.items()},
+        "results": {f"s{s}_{label}": r for (s, label), r in results.items()},
         "verdict": "PASS" if any(
             r.get("pass") for r in results.values() if isinstance(r, dict)
         ) else "FAIL",

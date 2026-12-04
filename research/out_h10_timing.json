@@ -1,0 +1,91 @@
+{
+  "probe": "exclusion_h10_timing",
+  "step": 5,
+  "horizon": 10,
+  "lookback": 20,
+  "high_pct": 33.3,
+  "top_n": 500,
+  "cost_round_trip_pct": 0.15,
+  "window": "20230910~20260909",
+  "note": "阈值 = 过去 lookback 日全池等权收益的下限；低于它就空仓",
+  "baseline": {
+    "threshold": null,
+    "n_used": 143,
+    "n_skipped": 0,
+    "participation_pct": 100.0,
+    "final_nav": 0.9437,
+    "final_nav_floor": 0.7619,
+    "cagr_pct": -2.02,
+    "cagr_floor_pct": -9.14,
+    "max_drawdown_pct": -37.6,
+    "skipped_floor_mean_pct": null,
+    "used_floor_mean_pct": -0.2675
+  },
+  "with_timing": [
+    {
+      "threshold": -0.02,
+      "n_used": 91,
+      "n_skipped": 49,
+      "participation_pct": 65.0,
+      "final_nav": 0.776,
+      "final_nav_floor": 0.6939,
+      "cagr_pct": -8.72,
+      "cagr_floor_pct": -12.33,
+      "max_drawdown_pct": -35.24,
+      "skipped_floor_mean_pct": 0.7096,
+      "used_floor_mean_pct": -0.7277
+    },
+    {
+      "threshold": -0.04,
+      "n_used": 107,
+      "n_skipped": 33,
+      "participation_pct": 76.4,
+      "final_nav": 0.7531,
+      "final_nav_floor": 0.6573,
+      "cagr_pct": -9.7,
+      "cagr_floor_pct": -14.02,
+      "max_drawdown_pct": -38.62,
+      "skipped_floor_mean_pct": 1.3511,
+      "used_floor_mean_pct": -0.7106
+    },
+    {
+      "threshold": -0.06,
+      "n_used": 118,
+      "n_skipped": 22,
+      "participation_pct": 84.3,
+      "final_nav": 0.8616,
+      "final_nav_floor": 0.7368,
+      "cagr_pct": -5.22,
+      "cagr_floor_pct": -10.41,
+      "max_drawdown_pct": -38.42,
+      "skipped_floor_mean_pct": 0.733,
+      "used_floor_mean_pct": -0.4032
+    },
+    {
+      "threshold": -0.08,
+      "n_used": 125,
+      "n_skipped": 15,
+      "participation_pct": 89.3,
+      "final_nav": 0.7875,
+      "final_nav_floor": 0.6503,
+      "cagr_pct": -8.24,
+      "cagr_floor_pct": -14.35,
+      "max_drawdown_pct": -43.37,
+      "skipped_floor_mean_pct": 2.704,
+      "used_floor_mean_pct": -0.5761
+    },
+    {
+      "threshold": -0.1,
+      "n_used": 133,
+      "n_skipped": 7,
+      "participation_pct": 95.0,
+      "final_nav": 0.8373,
+      "final_nav_floor": 0.6799,
+      "cagr_pct": -6.19,
+      "cagr_floor_pct": -12.97,
+      "max_drawdown_pct": -44.98,
+      "skipped_floor_mean_pct": 4.3134,
+      "used_floor_mean_pct": -0.4635
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "generated": "2026-12-04 11:12",
+  "cost_round_trip_pct": 0.15,
+  "high_pct": 33.3,
+  "top_n": 500,
+  "results": {
+    "H=10 top-500": {
+      "final_nav": 0.9437,
+      "floor_nav": 0.7619,
+      "cagr_pct": -2.02,
+      "cagr_floor_pct": -9.14,
+      "mdd_pct": -37.6,
+      "n_periods": 143
+    },
+    "H=20 top-500": {
+      "final_nav": 1.148,
+      "floor_nav": 0.9973,
+      "cagr_pct": 5.06,
+      "cagr_floor_pct": -0.1,
+      "mdd_pct": -31.87,
+      "n_periods": 141
+    }
+  }
+}

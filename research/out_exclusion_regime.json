@@ -1,0 +1,94 @@
+{
+  "probe": "exclusion_regime_filter",
+  "window": "20230910~20260909",
+  "cost_round_trip_pct": 0.15,
+  "bull_threshold": 0.005,
+  "bear_threshold": -0.005,
+  "results": {
+    "5": {
+      "all": {
+        "label": "all",
+        "n_periods": 129,
+        "mean_excess_pct": 0.0806,
+        "median_excess_pct": 0.1068,
+        "ratio": 0.76,
+        "t": 3.39,
+        "annual_excess_pct": 0.04,
+        "pass": true
+      },
+      "non_bull": {
+        "label": "non_bull",
+        "n_periods": 56,
+        "mean_excess_pct": 0.0911,
+        "median_excess_pct": 0.1041,
+        "ratio": 0.88,
+        "t": 2.79,
+        "annual_excess_pct": 0.05,
+        "pass": true
+      },
+      "bear_only": {
+        "label": "bear_only",
+        "n_periods": 46,
+        "mean_excess_pct": 0.0801,
+        "median_excess_pct": 0.1041,
+        "ratio": 0.77,
+        "t": 2.09,
+        "annual_excess_pct": 0.04,
+        "pass": true
+      },
+      "sideways_only": {
+        "label": "sideways_only",
+        "n_periods": 7,
+        "mean_excess_pct": 0.2128,
+        "median_excess_pct": 0.2348,
+        "ratio": 0.91,
+        "t": 4.27,
+        "annual_excess_pct": 0.11,
+        "pass": true
+      }
+    },
+    "10": {
+      "all": {
+        "label": "all",
+        "n_periods": 64,
+        "mean_excess_pct": 0.1407,
+        "median_excess_pct": 0.1466,
+        "ratio": 0.96,
+        "t": 3.18,
+        "annual_excess_pct": 0.04,
+        "pass": true
+      },
+      "non_bull": {
+        "label": "non_bull",
+        "n_periods": 27,
+        "mean_excess_pct": 0.1587,
+        "median_excess_pct": 0.1453,
+        "ratio": 1.09,
+        "t": 2.33,
+        "annual_excess_pct": 0.04,
+        "pass": true
+      },
+      "bear_only": {
+        "label": "bear_only",
+        "n_periods": 23,
+        "mean_excess_pct": 0.1838,
+        "median_excess_pct": 0.1806,
+        "ratio": 1.02,
+        "t": 2.35,
+        "annual_excess_pct": 0.05,
+        "pass": true
+      },
+      "sideways_only": {
+        "label": "sideways_only",
+        "n_periods": 3,
+        "mean_excess_pct": 0.0742,
+        "median_excess_pct": 0.0681,
+        "ratio": 1.09,
+        "t": 1.68,
+        "annual_excess_pct": 0.02,
+        "pass": false
+      }
+    }
+  },
+  "verdict": "PASS"
+}

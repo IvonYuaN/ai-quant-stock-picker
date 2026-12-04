@@ -1,0 +1,76 @@
+{
+  "probe": "exclusion_h10_equity",
+  "high_pct": 33.3,
+  "top_n": 500,
+  "cost_round_trip_pct": 0.15,
+  "window": "20230910~20260909",
+  "note": "批次到期结算口径（不含中途波动），年化与矩阵一致；MDD 因此被低估，只用来看相对差异",
+  "results": {
+    "S5_H10|2023-09 起（含暴跌）": {
+      "step": 5,
+      "horizon": 10,
+      "anchor": "2023-09 起（含暴跌）",
+      "n_periods": 143,
+      "final_nav": 0.9437,
+      "final_nav_floor": 0.7619,
+      "cagr_pct": -2.02,
+      "cagr_floor_pct": -9.14,
+      "max_drawdown_pct": -37.6
+    },
+    "S5_H10|2024-03 起（跳过暴跌）": {
+      "step": 5,
+      "horizon": 10,
+      "anchor": "2024-03 起（跳过暴跌）",
+      "n_periods": 121,
+      "final_nav": 1.0913,
+      "final_nav_floor": 0.9353,
+      "cagr_pct": 3.71,
+      "cagr_floor_pct": -2.75,
+      "max_drawdown_pct": -29.48
+    },
+    "S5_H10|2024-09 起": {
+      "step": 5,
+      "horizon": 10,
+      "anchor": "2024-09 起",
+      "n_periods": 96,
+      "final_nav": 1.4894,
+      "final_nav_floor": 1.3517,
+      "cagr_pct": 23.26,
+      "cagr_floor_pct": 17.14,
+      "max_drawdown_pct": -22.85
+    },
+    "S5_H20|2023-09 起（含暴跌）": {
+      "step": 5,
+      "horizon": 20,
+      "anchor": "2023-09 起（含暴跌）",
+      "n_periods": 141,
+      "final_nav": 1.148,
+      "final_nav_floor": 0.9973,
+      "cagr_pct": 5.06,
+      "cagr_floor_pct": -0.1,
+      "max_drawdown_pct": -31.87
+    },
+    "S5_H20|2024-03 起（跳过暴跌）": {
+      "step": 5,
+      "horizon": 20,
+      "anchor": "2024-03 起（跳过暴跌）",
+      "n_periods": 119,
+      "final_nav": 1.2978,
+      "final_nav_floor": 1.1636,
+      "cagr_pct": 11.67,
+      "cagr_floor_pct": 6.63,
+      "max_drawdown_pct": -24.18
+    },
+    "S5_H20|2024-09 起": {
+      "step": 5,
+      "horizon": 20,
+      "anchor": "2024-09 起",
+      "n_periods": 94,
+      "final_nav": 1.7016,
+      "final_nav_floor": 1.5889,
+      "cagr_pct": 32.98,
+      "cagr_floor_pct": 28.18,
+      "max_drawdown_pct": -17.47
+    }
+  }
+}

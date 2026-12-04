@@ -168,7 +168,7 @@ def main(argv=None) -> int:
         median_ex = sorted(excess_list)[n_periods // 2]
         ratio = mean_ex / median_ex if median_ex != 0 else float("inf")
         t_ex, std_ex, _ = _tstat(excess_list)
-        annual_ex = mean_ex * (252 / STEP)
+        annual_ex = mean_ex * (252 / H)  # 🔴 H 由循环变量给出，年化除 H
         passed = (mean_ex > 0 and t_ex is not None and t_ex >= 2.0
                   and abs(ratio) <= 1.5)
 

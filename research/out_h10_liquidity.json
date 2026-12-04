@@ -1,0 +1,37 @@
+{
+  "probe": "exclusion_h10_liquidity",
+  "step": 5,
+  "horizon": 10,
+  "window": "20230910~20260909",
+  "turnover_proxy": "volume * close (amount 列全 NULL)",
+  "results": {
+    "all": {
+      "n_days": 128,
+      "mean_excess_pct": 0.1167,
+      "t": 3.79,
+      "annual_excess_pct": 5.88,
+      "pass": true
+    },
+    "low": {
+      "n_days": 128,
+      "mean_excess_pct": -0.0652,
+      "t": -1.42,
+      "annual_excess_pct": -3.28,
+      "pass": false
+    },
+    "mid": {
+      "n_days": 128,
+      "mean_excess_pct": 0.0214,
+      "t": 0.72,
+      "annual_excess_pct": 1.08,
+      "pass": false
+    },
+    "high": {
+      "n_days": 128,
+      "mean_excess_pct": 0.2238,
+      "t": 6.17,
+      "annual_excess_pct": 11.28,
+      "pass": true
+    }
+  }
+}

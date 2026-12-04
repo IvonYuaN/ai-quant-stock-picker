@@ -1,0 +1,92 @@
+{
+  "probe": "exclusion_h10_robustness",
+  "step": 5,
+  "horizon": 10,
+  "window": "20230910~20260909",
+  "board_results": {
+    "all": {
+      "n_days": 128,
+      "mean_excess_pct": 0.1171,
+      "t": 3.74,
+      "annual_excess_pct": 2.95,
+      "pass": true
+    },
+    "main": {
+      "n_days": 128,
+      "mean_excess_pct": 0.1597,
+      "t": 5.88,
+      "annual_excess_pct": 4.02,
+      "pass": true
+    },
+    "chinext": {
+      "n_days": 127,
+      "mean_excess_pct": 0.1936,
+      "t": 5.76,
+      "annual_excess_pct": 4.88,
+      "pass": true
+    },
+    "star": {
+      "n_days": 127,
+      "mean_excess_pct": 0.0334,
+      "t": 1.1,
+      "annual_excess_pct": 0.84,
+      "pass": false
+    }
+  },
+  "cost_sensitivity": {
+    "0.15%": {
+      "n_days": 128,
+      "mean_excess_pct": 0.1171,
+      "t": 3.74,
+      "annual_excess_pct": 2.95,
+      "pass": true
+    },
+    "0.30%": {
+      "n_days": 128,
+      "mean_excess_pct": 0.1171,
+      "t": 3.74,
+      "annual_excess_pct": 2.95,
+      "pass": true
+    },
+    "0.50%": {
+      "n_days": 128,
+      "mean_excess_pct": 0.1171,
+      "t": 3.74,
+      "annual_excess_pct": 2.95,
+      "pass": true
+    },
+    "0.80%": {
+      "n_days": 128,
+      "mean_excess_pct": 0.1171,
+      "t": 3.74,
+      "annual_excess_pct": 2.95,
+      "pass": true
+    }
+  },
+  "absolute_returns": {
+    "0.15%": {
+      "kept_abs_pct": 0.8858,
+      "floor_abs_pct": 0.7686,
+      "kept_t": 1.64,
+      "kept_annual_pct": 22.32
+    },
+    "0.30%": {
+      "kept_abs_pct": 0.7358,
+      "floor_abs_pct": 0.6186,
+      "kept_t": 1.36,
+      "kept_annual_pct": 18.54
+    },
+    "0.50%": {
+      "kept_abs_pct": 0.5358,
+      "floor_abs_pct": 0.4186,
+      "kept_t": 0.99,
+      "kept_annual_pct": 13.5
+    },
+    "0.80%": {
+      "kept_abs_pct": 0.2358,
+      "floor_abs_pct": 0.1186,
+      "kept_t": 0.44,
+      "kept_annual_pct": 5.94
+    }
+  }
+}

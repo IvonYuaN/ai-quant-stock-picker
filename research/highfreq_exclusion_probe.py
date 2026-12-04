@@ -62,7 +62,7 @@ def main(argv=None) -> int:
 
     sym_file = args.symbols_file
     if sym_file and Path(sym_file).exists():
-        codes = [l.strip() for l in Path(sym_file).read_text().splitlines() if l.strip()]
+        codes = [line.strip() for line in Path(sym_file).read_text().splitlines() if line.strip()]
     else:
         conn = sqlite3.connect(db_path)
         rows = conn.execute(
