@@ -1,6 +1,23 @@
 #!/usr/bin/env python3
 """H=10 高流动性档 walk-forward —— 「只做高流动性票」是否稳健。
 
+# 🔴🔴🔴 2026-12-04 警告：本脚本的读数与最简验算冲突，不可采信
+
+同一批数据（同池 top-500、同 H=20、同信号日），本脚本报超额 t=4.69~4.93，
+而最简实现的直接验算（kept − floor，逐期配对）只有 t=0.10~0.23，且在
+2024-03 之后、非暴跌期、暴跌期**每一个分区里 t 都小于 1**。
+
+三条独立证据都指向「没有超额」：
+  1. 最简验算：全样本 +0.0180%/期 t=+0.23；2024-03 后 +0.0083% t=+0.10
+  2. 四种剔除组合在 top-500 池内 t 全 < 0.7
+  3. 逐日重估的绝对收益：策略 +4.11%/年 vs 同池不剔 floor +4.22%/年
+
+本脚本与这三条冲突的原因**尚未定位**（已排除 open_qfq 数据列问题：
+改用原始 open 后仍报 t=4.69）。在查清之前，**不要引用本脚本的 t 值**。
+
+原 docstring 如下。
+
+
 背景：exclusion_h10_liquidity.py 分层显示单调性
   低流动性 t=−1.42 / 中 0.72 / 高 **6.17**
 alpha 完全在高流动性档。但分层是**同一批数据上的切片**，可能是抽样偶然。
@@ -60,9 +77,15 @@ def main(argv=None) -> int:
     ap.add_argument("--top-n", type=int, default=0,
                     help="截断到成交额前 N 只（0=不截断）。用于回答「能少下多少笔单」："
                          "1777 只等权不可执行，需确认截断到几百只后 alpha 是否还在")
+    ap.add_argument("--deprecated", action="store_true",
+                    help="确认已知本脚本读数与最简验算冲突（见模块 docstring），仍需运行")
     ap.add_argument("--out", default="")
     args = ap.parse_args(argv)
     H = args.horizon
+    if not args.deprecated:
+        print("[WARN] 本脚本读数与最简验算冲突（t=4.69 vs 0.10），"
+              "结论不可采信。见模块 docstring。加 --deprecated 可强制运行。",
+              file=sys.stderr)
 
     db_path = args.db or str(Path.home() / "A股量化分析数据" / "astocks_raw.db")
     if not Path(db_path).exists():
@@ -86,7 +109,7 @@ def main(argv=None) -> int:
         ph = ",".join("?" * len(batch))
         conn = sqlite3.connect(db_path)
         all_rows.extend(conn.execute(
-            f"SELECT ts_code, trade_date, open_qfq, close_qfq, volume FROM daily_qfq "
+            f"SELECT ts_code, trade_date, open, close_qfq, volume FROM daily_qfq "
             f"WHERE ts_code IN ({ph}) AND trade_date >= ? AND trade_date <= ? "
             f"ORDER BY ts_code, trade_date",
             batch + [args.start, args.end]).fetchall())
