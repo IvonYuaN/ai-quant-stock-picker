@@ -279,6 +279,29 @@ def main(argv=None) -> int:
     print(f"  floor（同池等权不做排除）: 净值 {f_first:.4f} → {f_last:.4f}  "
           f"年化 {f_cagr*100:+.2f}%  真实 MDD {fmdd*100:.2f}%")
     print("  注：批次结算口径此前报 −31.87%，两者差异 = 持仓中途波动。")
+
+    # 逐年分解：剔除的 α 在哪些年份兑现（危机防御型假设的直接检验）
+    # 逐年净值对（kept, floor）年末值
+    yk: dict[str, float] = {}
+    yf: dict[str, float] = {}
+    for (d, v) in nav_series:
+        yk[d[:4]] = v
+    for (d, v) in fnav_series:
+        yf[d[:4]] = v
+    print("\n  逐年（kept 年末净值 / floor 年末净值 / 剔除贡献）：")
+    prev_k, prev_f = 1.0, 1.0
+    rows_y = []
+    for y in sorted(set(list(yk)) & set(list(yf))):
+        rk = yk[y] / prev_k - 1
+        rf = yf[y] / prev_f - 1
+        prev_k, prev_f = yk[y], yf[y]
+        rows_y.append((y, rk, rf, rk - rf))
+        print(f"    {y}: kept {rk*100:+6.2f}%  floor {rf*100:+6.2f}%  "
+              f"α {((rk-rf)*100):+5.2f}pp")
+    n_pos = sum(1 for _, _, _, a in rows_y if a > 0)
+    print(f"    ⇒ {n_pos}/{len(rows_y)} 年剔除为正；危机年（2015/2018/2024）"
+          f"α: " + ", ".join(f"{y} {a*100:+.2f}pp" for y, _, _, a in rows_y
+                            if y in ("2015", "2018", "2024")))
     print(f"  ⇒ 回撤归因：策略 {mdd*100:.2f}% vs floor {fmdd*100:.2f}% "
           f"（差 {(mdd-fmdd)*100:+.2f}pp；接近 0 说明回撤是市场带来的，不是策略放大的）")
 
