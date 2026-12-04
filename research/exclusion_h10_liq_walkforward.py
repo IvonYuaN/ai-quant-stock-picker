@@ -155,10 +155,13 @@ def main(argv=None) -> int:
             return None
         all_mean = sum(feats[c][3] for c in pool) / m - COST_ROUND_TRIP
         kept_mean = sum(feats[c][3] for c in kept) / len(kept) - COST_ROUND_TRIP
-        return kept_mean - all_mean
+        # 返回三元组：超额 与 两侧原始收益（β 归因需要 pick/floor 配对，只用超额做不了）
+        return kept_mean - all_mean, kept_mean, all_mean
 
     # Walk-forward
     excess_rebal = []
+    pick_rebal = []   # kept 绝对收益（扣成本）
+    floor_rebal = []  # 全池等权（扣成本）
     period_details = []
     wf_start = TRAIN_DAYS + PURGE_DAYS
     while wf_start + TEST_DAYS < len(all_dates):
@@ -168,11 +171,15 @@ def main(argv=None) -> int:
             break
         rebal = []
         for i in range(test_start, test_end, STEP):
-            ex = eval_signal(all_dates[i])
-            if ex is not None:
+            got = eval_signal(all_dates[i])
+            if got is not None:
+                ex, kp, fm = got
                 rebal.append(ex)
+                excess_rebal.append(ex)
+                pick_rebal.append(kp)
+                floor_rebal.append(fm)
+            # 注意：超额与两侧收益必须同批追加，否则 β 回归配对会错位
         if rebal:
-            excess_rebal.extend(rebal)
             period_details.append({
                 "test_start": all_dates[test_start],
                 "test_end": all_dates[test_end],
@@ -219,9 +226,40 @@ def main(argv=None) -> int:
         print(f"  {y}: n={len(v)}, mean={ym*100:+.4f}%, t={yt:.2f}" if yt else
               f"  {y}: n={len(v)}, mean={ym*100:+.4f}%, t=N/A")
 
+    # β 归因（r_pick = α + β × r_floor）
+    # 🔴 不做这步就把 β 当能力报上去 —— 高流动性档更接近「大盘票」，
+    # β 天然更靠近 1，看着收益高很容易是杠杆而不是 alpha（#609 的老坑）。
+    ba: dict = {}
+    if len(pick_rebal) >= 10:
+        n2 = len(pick_rebal)
+        mp = sum(pick_rebal) / n2
+        mf = sum(floor_rebal) / n2
+        cov = sum((a - mp) * (b - mf) for a, b in zip(pick_rebal, floor_rebal)) / (n2 - 1)
+        vf = sum((b - mf) ** 2 for b in floor_rebal) / (n2 - 1)
+        beta = cov / vf if vf > 1e-12 else 0.0
+        alpha = mp - beta * mf
+        resid = [a - beta * b for a, b in zip(pick_rebal, floor_rebal)]
+        t_alpha, _, _ = _tstat(resid)
+        ba = {
+            "beta": round(beta, 4),
+            "alpha_pct": round(alpha * 100, 4),
+            "t_alpha": round(t_alpha, 2) if t_alpha else None,
+            "alpha_annual_pct": round(alpha * 100 * 252 / STEP, 2),
+            "pick_mean_pct": round(mp * 100, 4),
+            "floor_mean_pct": round(mf * 100, 4),
+            "verdict": "ALPHA" if (alpha > 0 and t_alpha and t_alpha >= 2.0)
+                       else "BETA_ONLY_OR_FAIL",
+        }
+        print(f"\nβ 归因 (tier={args.tier}):")
+        print(f"  pick={ba['pick_mean_pct']:+.4f}%/期  floor={ba['floor_mean_pct']:+.4f}%/期")
+        print(f"  β={ba['beta']:.4f}  α={ba['alpha_pct']:+.4f}%/期  "
+              f"t_α={ba['t_alpha']}  年化α={ba['alpha_annual_pct']:+.2f}%")
+        print(f"  判定: {'✅ 真 alpha' if ba['verdict'] == 'ALPHA' else '❌ β 占主导或 α 不显著'}")
+
     summary = {
         "probe": "exclusion_h10_liquidity_walkforward",
         "tier": args.tier,
+        "high_pct": args.high_pct if args.tier == "high" else None,
         "step": STEP,
         "horizon": H,
         "window": f"{args.start}~{args.end}",
@@ -233,6 +271,7 @@ def main(argv=None) -> int:
         "t": round(t_ex, 2) if t_ex else None,
         "annual_excess_pct": round(annual_ex * 100, 2),
         "pass": passed,
+        "beta_attribution": ba,
         "yearly": {y: {"n": len(v), "mean_pct": round(sum(v)/len(v)*100, 4)}
                    for y, v in yearly.items()},
     }
