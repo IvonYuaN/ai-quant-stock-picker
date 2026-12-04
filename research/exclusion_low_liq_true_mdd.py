@@ -64,8 +64,7 @@ def load_series(db_path: str, start: str, end: str):
     return px, turn, all_dates
 
 
-def build_low_bucket(sd: str, all_dates: list[str], px: dict, turn: dict) -> dict[str, float]:
-    """成交额最小的 TOP_N 只（纯选桶，无排除）。"""
+def _feats(sd: str, all_dates: list[str], px: dict) -> dict[str, float]:
     j = all_dates.index(sd)
     if j == 0:
         return {}
@@ -77,27 +76,25 @@ def build_low_bucket(sd: str, all_dates: list[str], px: dict, turn: dict) -> dic
         if abs(cur / pv - 1) > MAX_JUMP:
             continue
         feats[code] = cur
+    return feats
+
+
+def build_bucket(sd: str, all_dates: list[str], px: dict, turn: dict,
+                 bucket: str = "low") -> dict[str, float]:
+    """纯选桶（无排除）：low=成交额最小 TOP_N，high=最大 TOP_N，market=全市场。"""
+    feats = _feats(sd, all_dates, px)
     if len(feats) < 300:
         return {}
+    if bucket == "market":
+        return feats
     tv = turn.get(sd, {})
     ranked = sorted(feats, key=lambda x: tv.get(x, 0.0))
+    if bucket == "high":
+        return {c: feats[c] for c in ranked[-TOP_N:]}
     return {c: feats[c] for c in ranked[:TOP_N]}
 
 
-def build_market(sd: str, all_dates: list[str], px: dict) -> dict[str, float]:
-    """全市场等权 floor（当日全部有效收盘价的票）。"""
-    j = all_dates.index(sd)
-    if j == 0:
-        return {}
-    out = {}
-    for code, m in px.items():
-        cur, pv = m.get(sd), m.get(all_dates[j - 1])
-        if cur and pv and abs(cur / pv - 1) <= MAX_JUMP:
-            out[code] = cur
-    return out
-
-
-def run_nav(all_dates, px, turn, args):
+def run_nav(all_dates, px, turn, args, bucket: str = "low"):
     slots: list[dict | None] = [None] * N_SLOTS
     mslots: list[dict | None] = [None] * N_SLOTS
     cash = 1.0
@@ -127,7 +124,7 @@ def run_nav(all_dates, px, turn, args):
                 for sl in slots if sl for c, sh in sl["shares"].items())
             budget = min(cash, total_now / N_SLOTS)
             if budget > 0:
-                pool = build_low_bucket(d, all_dates, px, turn)
+                pool = build_bucket(d, all_dates, px, turn, bucket)
                 if pool:
                     per = budget / len(pool)
                     shares = {c: per / pr for c, pr in pool.items() if pr > 0}
@@ -147,7 +144,7 @@ def run_nav(all_dates, px, turn, args):
                 for ms in mslots if ms for c, sh in ms["shares"].items())
             mbudget = min(mcash, mtotal / N_SLOTS)
             if mbudget > 0:
-                mpool = build_market(d, all_dates, px)
+                mpool = build_bucket(d, all_dates, px, turn, "market")
                 if mpool:
                     mper = mbudget / len(mpool)
                     msh = {c: mper / pr for c, pr in mpool.items() if pr > 0}
@@ -195,6 +192,8 @@ def main(argv=None) -> int:
     ap.add_argument("--start", default="20230910")
     ap.add_argument("--end", default="20261203")
     ap.add_argument("--cost", type=float, default=COST_ROUND_TRIP)
+    ap.add_argument("--bucket", default="low", choices=["low", "high", "market"],
+                    help="low=成交额最小 TOP_N / high=最大 TOP_N / market=全市场")
     ap.add_argument("--out", default="")
     args = ap.parse_args(argv)
 
@@ -205,11 +204,11 @@ def main(argv=None) -> int:
 
     px, turn, all_dates = load_series(db_path, args.start, args.end)
     print(f"库 {len(px)} 只 | {all_dates[0]} ~ {all_dates[-1]}（{len(all_dates)} 日）"
-          f" | H={H} STEP={STEP} 槽位={N_SLOTS} 成本={args.cost*100:.2f}%")
-    print(f"口径: 逐日重估（股数固定）| 桶=成交额最小 {TOP_N} 只（纯选桶无排除）"
-          f" | floor=全市场等权 | 退市=最后已知价（幸存者偏差）")
+          f" | H={H} STEP={STEP} 槽位={N_SLOTS} 成本={args.cost*100:.2f}% | 桶={args.bucket}")
+    print(f"口径: 逐日重估（股数固定）| 纯选桶无排除 | floor=全市场等权 | "
+          f"退市=最后已知价（幸存者偏差）")
 
-    nav_series, mnav_series = run_nav(all_dates, px, turn, args)
+    nav_series, mnav_series = run_nav(all_dates, px, turn, args, bucket=args.bucket)
     if not nav_series:
         print("无数据", file=sys.stderr)
         return 1
@@ -217,7 +216,8 @@ def main(argv=None) -> int:
     mdd, trough, cagr, first, last = mdd_stats(nav_series)
     fmdd, ftrough, fcagr, ff, fl = mdd_stats(mnav_series)
 
-    print("\n=== 低流动性桶（逐日重估真实回撤）===")
+    label = {"low": "低流动性桶", "high": "高流动性桶", "market": "全市场等权"}[args.bucket]
+    print(f"\n=== {label}（逐日重估真实回撤）===")
     print(f"  交易日数: {len(nav_series)}")
     print(f"  净值: {first:.4f} → {last:.4f}")
     print(f"  年化: {cagr*100:+.2f}%")
@@ -236,6 +236,7 @@ def main(argv=None) -> int:
 
     summary = {
         "probe": "exclusion_low_liq_true_mdd",
+        "bucket": args.bucket,
         "step": STEP, "horizon": H, "n_slots": N_SLOTS, "top_n": TOP_N,
         "cost_round_trip_pct": round(args.cost * 100, 2),
         "start": all_dates[0], "end": all_dates[-1],
@@ -250,7 +251,9 @@ def main(argv=None) -> int:
         "mdd_attribution_pp": round((mdd - fmdd) * 100, 2),
         "delisting_treatment": "last-known-price (survivorship-biased)",
     }
-    out = Path(args.out) if args.out else HERE / "out_low_liq_true_mdd.json"
+    default_out = {"low": "out_low_liq_true_mdd", "high": "out_high_liq_true_mdd",
+                   "market": "out_market_true_mdd"}[args.bucket]
+    out = Path(args.out) if args.out else HERE / f"{default_out}.json"
     out.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"\n结果已写入 {out}")
     return 0
