@@ -165,14 +165,15 @@ def main(argv=None) -> int:
 
     for di, d in enumerate(all_dates):
         # 1) 到期槽位：按当日价卖出，扣往返成本，转回现金（kept 与 floor 同步）
+        # 🔴 缺数据日回退到最后已知价（缺失日按 0 估值会把 NAV 砸塌 ——
+        # 2026-12-04 runner 残缺日实测 −99.97% 假回撤）。停牌/缺数≠归零。
         for si in range(N_SLOTS):
             sl = slots[si]
             if sl and di >= sl["expire"]:
                 proceeds = 0.0
                 for c, sh in sl["shares"].items():
                     cur = px[c].get(d)
-                    if cur:
-                        proceeds += sh * cur[1]
+                    proceeds += sh * (cur[1] if cur else sl["last"][c])
                 cash += proceeds * (1 - args.cost)
                 slots[si] = None
             fs = fslots[si]
@@ -180,8 +181,7 @@ def main(argv=None) -> int:
                 fpro = 0.0
                 for c, sh in fs["shares"].items():
                     cur = px[c].get(d)
-                    if cur:
-                        fpro += sh * cur[1]
+                    fpro += sh * (cur[1] if cur else fs["last"][c])
                 fcash += fpro * (1 - args.cost)
                 fslots[si] = None
 
@@ -194,8 +194,7 @@ def main(argv=None) -> int:
                 if sl0:
                     for c0, sh0 in sl0["shares"].items():
                         cur0 = px[c0].get(d)
-                        if cur0:
-                            total_now += sh0 * cur0[1]
+                        total_now += sh0 * (cur0[1] if cur0 else sl0["last"][c0])
             budget = min(cash, weight * total_now)
             for si in range(N_SLOTS):
                 if slots[si] is None and budget > 0:
@@ -204,7 +203,8 @@ def main(argv=None) -> int:
                         per = budget / len(pool)
                         shares = {c: per / pr for c, pr in pool.items() if pr > 0}
                         if shares:
-                            slots[si] = {"shares": shares, "expire": di + H}
+                            slots[si] = {"shares": shares, "expire": di + H,
+                                     "last": {c: px[c][d][1] for c in shares}}
                             cash -= per * len(shares)
                     # floor：同池全部票等权（不剔除）
                     fpool = build_pool_all(d)
@@ -214,26 +214,26 @@ def main(argv=None) -> int:
                             if fs0:
                                 for c0, sh0 in fs0["shares"].items():
                                     cur0 = px[c0].get(d)
-                                    if cur0:
-                                        ftot += sh0 * cur0[1]
+                                    ftot += sh0 * (cur0[1] if cur0 else fs0["last"][c0])
                         fbudget = min(fcash, weight * ftot)
                         if fbudget > 0:
                             fper = fbudget / len(fpool)
                             fsh = {c: fper / pr for c, pr in fpool.items() if pr > 0}
                             if fsh:
-                                fslots[si] = {"shares": fsh, "expire": di + H}
+                                fslots[si] = {"shares": fsh, "expire": di + H,
+                                              "last": {c: px[c][d][1] for c in fsh}}
                                 fcash -= fper * len(fsh)
                     break
 
         # 3) 每日重估（股数固定，不看权重漂移）
+        # 🔴 缺数据日回退最后已知价（同到期结算口径）；停牌/缺数≠归零
         mtm = cash
         for sl in slots:
             if not sl:
                 continue
             for c, sh in sl["shares"].items():
                 cur = px[c].get(d)
-                if cur:
-                    mtm += sh * cur[1]
+                mtm += sh * (cur[1] if cur else sl["last"][c])
         nav_series.append((d, mtm))
 
         fmtm = fcash
@@ -242,8 +242,7 @@ def main(argv=None) -> int:
                 continue
             for c, sh in fs["shares"].items():
                 cur = px[c].get(d)
-                if cur:
-                    fmtm += sh * cur[1]
+                fmtm += sh * (cur[1] if cur else fs["last"][c])
         fnav_series.append((d, fmtm))
 
     if not nav_series:
