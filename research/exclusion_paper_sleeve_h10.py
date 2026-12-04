@@ -204,6 +204,7 @@ def daily_track(db_path: str, date_str: str, tier: str = "all",
         "exit_date": _fmt_date(sell_date),  # T+H 日收盘卖出
         "tier": tier,
         "top_n": top_n or None,
+        "horizon": H,
         "n_pool": n,
         "n_kept": len(kept),
         "basket_ret_pct": round(basket_ret * 100, 4),
@@ -252,6 +253,9 @@ def main(argv=None) -> int:
     ap.add_argument("--start", default="", help="回填起始日期")
     ap.add_argument("--end", default="", help="回填结束日期")
     ap.add_argument("--summary", action="store_true", help="只打印累积统计")
+    ap.add_argument("--horizon", type=int, default=10,
+                    help="持有期。净值回测显示 H=20 是唯一完整三年为正的形态"
+                         "（+5.06%/年 vs H=10 的 -2.02%），且对成本不敏感")
     ap.add_argument("--top-n", type=int, default=0,
                     help="持仓宽度上限（按成交额降序截断）。500 是 OOS 验证过的最优点")
     ap.add_argument("--tier", default="all", choices=["all", "low", "mid", "high"],
@@ -259,9 +263,13 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     # 账本按 tier 分流：不同档位是不同策略，混在一个账本里统计会串味
-    global LEDGER
+    global LEDGER, H
+    H = args.horizon
     if args.tier != "all" or args.top_n:
+        # horizon=10 是原有默认，不加后缀以保住既有账本；其它档才加 h 标记
         suffix = args.tier + (f"_n{args.top_n}" if args.top_n else "")
+        if H != 10:
+            suffix += f"_h{H}"
         LEDGER = HERE / f"exclusion_sleeve_h10_{suffix}.json"
 
     db_path = args.db or str(Path.home() / "A股量化分析数据" / "astocks_raw.db")
