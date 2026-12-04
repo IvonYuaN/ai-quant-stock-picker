@@ -1,0 +1,12 @@
+{
+  "probe": "exclusion_h20_nowf_17y",
+  "horizon": 20,
+  "n_periods": 199,
+  "kept_annual_pct": 10.53,
+  "floor_annual_pct": 8.65,
+  "excess_mean_pct": 0.1486,
+  "excess_t": 3.78,
+  "excess_annual_pct": 1.87,
+  "mean_median_ratio": 0.83,
+  "verdict": "ALPHA"
+}
