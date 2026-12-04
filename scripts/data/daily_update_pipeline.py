@@ -49,7 +49,7 @@ from typing import Iterable
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from aqsp.core.time import today_shanghai  # noqa: E402
+from aqsp.core.time import now_shanghai, today_shanghai  # noqa: E402
 
 # 覆盖率下限：全市场活跃票约 5150~5300。留 12% 余量吸收停牌/退市波动。
 MIN_COVERAGE_ROWS = 4500
@@ -57,6 +57,11 @@ MIN_COVERAGE_ROWS = 4500
 TX_WORKERS = 4
 # 腾讯单日失败率超过这个比例就认为通道不可用，转 baostock。
 TX_FAIL_RATIO_ABORT = 0.35
+# 🔴 收盘 + 数据落地的保守时点（北京）。早于这个钟点就**不把今天当目标日**：
+# 盘中拉当天行情只会拿到空数据（或半截价），然后被覆盖率闸门判失败，
+# 白白跑 30 分钟 baostock 串行兜底，还会把盘中价当收盘价写进库。
+# 2026-12-04 10:11 实测踩到：冒烟测试卡了 5 分钟才被发现。
+MARKET_DATA_READY_HHMM = (15, 30)
 
 
 @dataclass(frozen=True)
@@ -142,25 +147,38 @@ def _bs_gap_fill(db: str, days: Iterable[str], anchor: str, scripts_dir: Path) -
     ])
 
 
+def _market_data_ready(now) -> bool:
+    """今天的数据是否已经可用（收盘且落地）。"""
+    return (now.hour, now.minute) >= MARKET_DATA_READY_HHMM
+
+
 def resolve_target_dates(
-    db: str, explicit: list[str] | None, today: date
+    db: str,
+    explicit: list[str] | None,
+    today: date,
+    now=None,
 ) -> list[str]:
     """确定要补的交易日。
 
     - 显式 `--dates` 优先
     - 否则：库内 MAX(trade_date) 之后到 today 的所有工作日
+    - 🔴 若 `now` 给定时点还没到数据就绪（默认 15:30 北京），**今天不算目标日**：
+      盘中拉当天只有空数据，会把覆盖率闸门误判成失败，还白跑一遍兜底。
     """
     if explicit:
         return sorted(explicit)
     max_raw = _db_max_date(db)
+    end = today
+    if now is not None and not _market_data_ready(now):
+        end = today - timedelta(days=1)
+
     if not max_raw:
-        # 空库：只补今天
-        return [today.isoformat()] if today.weekday() < 5 else []
+        return [end.isoformat()] if end.weekday() < 5 else []
     max_d = date(int(max_raw[:4]), int(max_raw[4:6]), int(max_raw[6:]))
     start = max_d + timedelta(days=1)
-    if start > today:
+    if start > end:
         return []
-    return _weekday_trading_days(start, today)
+    return _weekday_trading_days(start, end)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -181,12 +199,20 @@ def main(argv: list[str] | None = None) -> int:
 
     scripts_dir = Path(args.scripts_dir) if args.scripts_dir else Path(__file__).resolve().parent
     explicit = [d.strip() for d in args.dates.split(",") if d.strip()] if args.dates else None
+    now = now_shanghai()
     today = (
         date.fromisoformat(args.today) if args.today
         else today_shanghai()
     )
 
-    targets = resolve_target_dates(db, explicit, today)
+    # `--today` 显式覆盖时不做时钟判断（测试/补历史用）；
+    # 否则按真实时钟决定今天的数据是否已可用。
+    clock = None if args.today else now
+    if clock is not None and not _market_data_ready(clock):
+        print(f"[plan] 现在 {clock:%H:%M}（北京）未到 {MARKET_DATA_READY_HHMM[0]}:"
+              f"{MARKET_DATA_READY_HHMM[1]:02d}，今天的数据还没落地 ⇒ 今天不作为目标日")
+
+    targets = resolve_target_dates(db, explicit, today, clock)
     if not targets:
         print("[done] 没有需要补的交易日（库内已是最新）")
         return 0

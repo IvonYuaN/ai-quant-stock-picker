@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -90,6 +90,76 @@ def test_resolve_target_dates_explicit_overrides(tmp_path) -> None:
 def test_weekday_trading_days_excludes_weekend() -> None:
     days = _weekday_trading_days(date(2026, 12, 4), date(2026, 12, 7))
     assert days == ["2026-12-04", "2026-12-07"], days
+
+
+# ---------------------------------------------------------------------------
+# 🔴 盘中闸门（2026-12-04 10:11 实测踩到）
+# 冒烟测试卡了 5 分钟才发现：脚本把「今天」当目标日，盘中拉当天只有空数据，
+# 被覆盖率闸门判失败后转 baostock 串行兜底 30 分钟，还会把盘中价当收盘价写库。
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_target_dates_skips_today_before_market_close(tmp_path) -> None:
+    """10:00 运行时，今天不算目标日 —— 数据还没落地。"""
+    db = str(tmp_path / "t.db")
+    _make_db(db, ["20261203"])
+
+    targets = resolve_target_dates(
+        db, None, date(2026, 12, 4), now=datetime(2026, 12, 4, 10, 0)
+    )
+
+    assert targets == [], targets
+
+
+def test_resolve_target_dates_includes_today_after_market_close(tmp_path) -> None:
+    """16:00 运行时，今天算目标日。"""
+    db = str(tmp_path / "t.db")
+    _make_db(db, ["20261203"])
+
+    targets = resolve_target_dates(
+        db, None, date(2026, 12, 4), now=datetime(2026, 12, 4, 16, 0)
+    )
+
+    assert targets == ["2026-12-04"], targets
+
+
+def test_resolve_target_dates_after_close_covers_backlog(tmp_path) -> None:
+    """收盘后运行要补全积压的多天，不只是今天。"""
+    db = str(tmp_path / "t.db")
+    _make_db(db, ["20261201"])
+
+    targets = resolve_target_dates(
+        db, None, date(2026, 12, 4), now=datetime(2026, 12, 4, 16, 0)
+    )
+
+    assert targets == ["2026-12-02", "2026-12-03", "2026-12-04"], targets
+
+
+def test_market_data_ready_boundary() -> None:
+    """15:29 未就绪、15:30 就绪。"""
+    from scripts.data.daily_update_pipeline import _market_data_ready
+
+    assert _market_data_ready(datetime(2026, 12, 4, 15, 29)) is False
+    assert _market_data_ready(datetime(2026, 12, 4, 15, 30)) is True
+    assert _market_data_ready(datetime(2026, 12, 4, 16, 0)) is True
+
+
+def test_main_does_not_backfill_today_during_market_hours(tmp_path) -> None:
+    """端到端：盘中调用 main 不应把今天当目标日（否则白跑兜底 30 分钟）。
+
+    库内 MAX=2026-12-03、今天 12-04、--today 不传时会读真实时钟 ——
+    这里靠 `--dates` 之外的路径不好控时钟，改为直接验证 resolve 层已足够；
+    本用例只锁「没有目标日时 main 返回 0 且不调外部脚本」。
+    """
+    from scripts.data.daily_update_pipeline import main
+
+    db = str(tmp_path / "t.db")
+    _make_db(db, ["20261204"])
+
+    # 库里已是最新（12-04 有数据）⇒ 收盘后跑也没有目标日
+    code = main([db, "--today", "2026-12-04", "--skip-tx",
+                 "--scripts-dir", str(tmp_path)])
+    assert code == 0
 
 
 def test_db_max_date_and_count_rows(tmp_path) -> None:
