@@ -19,7 +19,6 @@ import json
 import math
 import sqlite3
 import sys
-from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -60,13 +59,16 @@ def _fmt_date(raw: str) -> str:
     return f"{raw[:4]}-{raw[4:6]}-{raw[6:]}"
 
 
-def daily_track(db_path: str, date_str: str) -> dict | None:
-    """记录一个调仓期：T 日信号 → T+1 开盘买 → T+1+H 收盘卖。"""
+def daily_track(db_path: str, date_str: str, tier: str = "all") -> dict | None:
+    """记录一个调仓期：T 日信号 → T 日收盘买 → T+H 收盘卖（close-to-close）。
+
+    tier: all / low / mid / high（按 T 日成交额三分位；规则只用当日截面，无未来数据）
+    """
     conn = sqlite3.connect(db_path)
 
-    # T 日所有股票的开盘/收盘
+    # T 日所有股票的开盘/收盘/成交量（amount 列全 NULL，成交额用 volume×close 近似）
     rows = conn.execute(
-        "SELECT ts_code, open, close FROM daily_qfq "
+        "SELECT ts_code, open, close, volume FROM daily_qfq "
         "WHERE trade_date = ? AND open > 0 AND close > 0",
         (date_str.replace("-", ""),),
     ).fetchall()
@@ -94,10 +96,11 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
     ).fetchall():
         prev_closes[r[0]] = float(r[1])
 
-    # 计算 overnight / intraday
+    # 计算 overnight / intraday / 成交额
     stock_data: dict[str, tuple[float, float]] = {}
     t_closes: dict[str, float] = {}  # T 日收盘价（买入价）
-    for code, o, c in rows:
+    turnover: dict[str, float] = {}
+    for code, o, c, v in rows:
         pc = prev_closes.get(code)
         if not pc or pc <= 0:
             continue
@@ -109,10 +112,25 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
             continue
         stock_data[code] = (on, idr)
         t_closes[code] = c  # T 日收盘价（买入价）
+        turnover[code] = float(v) * c if v else 0.0
 
     if len(stock_data) < MIN_POOL_SIZE:
         conn.close()
         return None
+
+    # 流动性分层（只用当日截面排名，无未来数据）
+    if tier != "all":
+        ranked = sorted(stock_data, key=lambda x: turnover[x])
+        third = len(ranked) // 3
+        keep_set = {
+            "low": set(ranked[:third]),
+            "mid": set(ranked[third: 2 * third]),
+            "high": set(ranked[2 * third:]),
+        }[tier]
+        stock_data = {c: r for c, r in stock_data.items() if c in keep_set}
+        if len(stock_data) < MIN_POOL_SIZE:
+            conn.close()
+            return None
 
     # 排除法
     sorted_on = sorted(stock_data.items(), key=lambda x: x[1][0])
@@ -176,6 +194,7 @@ def daily_track(db_path: str, date_str: str) -> dict | None:
         "signal_date": date_str,
         "entry_date": date_str,           # T 日收盘买入
         "exit_date": _fmt_date(sell_date),  # T+H 日收盘卖出
+        "tier": tier,
         "n_pool": n,
         "n_kept": len(kept),
         "basket_ret_pct": round(basket_ret * 100, 4),
@@ -224,7 +243,14 @@ def main(argv=None) -> int:
     ap.add_argument("--start", default="", help="回填起始日期")
     ap.add_argument("--end", default="", help="回填结束日期")
     ap.add_argument("--summary", action="store_true", help="只打印累积统计")
+    ap.add_argument("--tier", default="all", choices=["all", "low", "mid", "high"],
+                    help="流动性档（按当日成交额三分位；非 all 时账本自动分流到独立文件）")
     args = ap.parse_args(argv)
+
+    # 账本按 tier 分流：不同档位是不同策略，混在一个账本里统计会串味
+    global LEDGER
+    if args.tier != "all":
+        LEDGER = HERE / f"exclusion_sleeve_h10_{args.tier}.json"
 
     db_path = args.db or str(Path.home() / "A股量化分析数据" / "astocks_raw.db")
     if not Path(db_path).exists():
@@ -256,7 +282,7 @@ def main(argv=None) -> int:
             d_str = _fmt_date(d)
             if d_str in existing_dates:
                 continue
-            rec = daily_track(db_path, d_str)
+            rec = daily_track(db_path, d_str, args.tier)
             if rec:
                 new_records.append(rec)
                 print(f"  {d_str}: basket={rec['basket_ret_pct']:+.4f}%  "
@@ -301,7 +327,7 @@ def main(argv=None) -> int:
             return 2
         print(f"DB 最新可记录: {date_str}（T），T+H={_fmt_date(future[0][0])}")
 
-    rec = daily_track(db_path, date_str)
+    rec = daily_track(db_path, date_str, args.tier)
     if rec is None:
         print(f"无法记录 {date_str}（数据不足或池子太小）", file=sys.stderr)
         return 1
