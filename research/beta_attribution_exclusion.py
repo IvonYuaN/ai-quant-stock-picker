@@ -30,7 +30,11 @@ sys.path.insert(0, str(HERE))
 
 COST_ROUND_TRIP = 0.0015
 MAX_JUMP = 0.105
-STEPS = [5, 10]
+# (调仓间隔 STEP, 持有期 H) 组合。
+# 旧版 H 恒等于 STEP；2026-12-03 发现 H=10 是甜点（年化+7.03% walk-forward t=4.13），
+# 持有期已被解耦，必须单列 (5, 10) 才能做 β 归因 —— 否则「H=10 更强」永远只是
+# 未经 β 检验的原始收益差，杠杆（β）会被当成能力（α）报上去（#609 的老坑）。
+PAIRS = [(5, 5), (5, 10), (10, 10)]
 
 
 def _tstat(vals: list[float]) -> tuple[float | None, float, int]:
@@ -98,7 +102,7 @@ def main(argv=None) -> int:
 
     sym_file = args.symbols_file
     if sym_file and Path(sym_file).exists():
-        codes = [l.strip() for l in Path(sym_file).read_text().splitlines() if l.strip()]
+        codes = [line.strip() for line in Path(sym_file).read_text().splitlines() if line.strip()]
     else:
         conn = sqlite3.connect(db_path)
         rows = conn.execute(
@@ -151,8 +155,7 @@ def main(argv=None) -> int:
     print(f"有效 overnight/intraday: {len(stock_rets)} 票日")
 
     results = {}
-    for STEP in STEPS:
-        H = STEP
+    for STEP, H in PAIRS:
         pick_rets = []  # 排除过滤器组合收益
         floor_rets = []  # 全池等权收益
 
@@ -199,7 +202,7 @@ def main(argv=None) -> int:
                 floor_rets.append(sum(rets_all) / len(rets_all))
 
         if not pick_rets:
-            results[STEP] = {"error": "no data"}
+            results[f"{STEP}_{H}"] = {"error": "no data"}
             continue
 
         ba = beta_attribution(pick_rets, floor_rets)
@@ -210,17 +213,19 @@ def main(argv=None) -> int:
         t_ex, _, _ = _tstat(excess)
         annual_ex = mean_ex * (252 / STEP)
 
+        ba["step"] = STEP
+        ba["horizon"] = H
         ba["mean_excess_pct"] = round(mean_ex * 100, 4)
         ba["t_excess"] = round(t_ex, 2) if t_ex else None
         ba["annual_excess_pct"] = round(annual_ex * 100, 2)  # mean_ex 是小数，乘 100 转百分比
         ba["annual_pick_pct"] = round(ba["mean_pick_pct"] * 252 / STEP, 2)
         ba["annual_floor_pct"] = round(ba["mean_floor_pct"] * 252 / STEP, 2)
 
-        results[STEP] = ba
+        results[f"{STEP}_{H}"] = ba
 
         verdict_str = "✅ ALPHA" if ba["verdict"] == "ALPHA" else "❌ BETA_ONLY_OR_FAIL"
         t_str = f"{ba['t_alpha']:.2f}" if ba["t_alpha"] else "N/A"
-        print(f"\nSTEP={STEP}: {verdict_str}")
+        print(f"\nSTEP={STEP} H={H}: {verdict_str}")
         print(f"  pick 均值={ba['mean_pick_pct']:+.4f}%/期  年化={ba['annual_pick_pct']:+.2f}%")
         print(f"  floor 均值={ba['mean_floor_pct']:+.4f}%/期  年化={ba['annual_floor_pct']:+.2f}%")
         print(f"  β={ba['beta']:.4f}  α={ba['alpha_pct']:+.4f}%  t_α={t_str}")
