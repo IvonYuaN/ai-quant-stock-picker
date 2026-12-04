@@ -1,7 +1,7 @@
 # 排除过滤器 H=10 变体 —— 完整验证报告
 
 > 日期：2026-12-04
-> 结论：**H=10 通过全部五层验证，是 H=5（overnight sleeve）之上的更优变体**
+> 结论：**H=10 通过全部六层验证，是 H=5（overnight sleeve）之上的更优变体**
 > 产物：`out_walkforward_h10.json` / `out_beta_attribution_exclusion_h10.json` / `out_h10_placebo.json` / `out_h10_robustness.json`
 
 ---
@@ -31,8 +31,7 @@ intraday  = close[T] / open[T] - 1
 
 ---
 
-## 2. 五层验证
-
+## 2. 六层验证
 ### 2.1 Walk-forward（train 120 / test 30 / purge 5）
 
 | 项 | 值 |
@@ -102,6 +101,44 @@ intraday  = close[T] / open[T] - 1
 🔴 **即使往返成本 0.80%（相当贵），kept 绝对收益仍是 +11.88%/年**（floor 只有 +5.98%）。
 H=10 是 5 日调仓 / 10 日持有，换手率远低于 overnight 版，成本敏感度低。
 
+### 2.6 ★ 流动性分层（本轮最重要的发现）
+
+按信号日**成交额**（`volume × close`，库内 `amount` 全 NULL 故近似）把池子分三档，
+每档内独立跑排除过滤器。**分层规则不使用未来数据**（只看当日截面排名）。
+
+**样本内分层**：
+
+| 档位 | 均值超额/期 | t | 年化 |
+|------|------------|---|------|
+| 全池 | +0.1167% | 3.79 | +5.88% |
+| 低流动性（后 1/3） | **−0.0652%** | **−1.42** | −3.28% |
+| 中（中 1/3） | +0.0214% | 0.72 | +1.08% |
+| **高流动性（前 1/3）** | **+0.2238%** | **6.17** | **+11.28%** |
+
+**walk-forward 复核（同一分层规则，OOS）**：
+
+| 档位 | 调仓期 | 均值超额/期 | t | 年化 | 判定 |
+|------|-------|------------|---|------|------|
+| 低 | 102 | −0.0136% | **−0.36** | −0.69% | ❌ |
+| 中 | 102 | +0.0342% | 1.12 | +1.72% | ❌ |
+| **高** | 102 | **+0.2202%** | **5.84** | **+11.10%** | **✅** |
+
+高流动性档分年：2024 t=3.18 / 2025 t=5.22 / **2026 t=2.15**——**分年全正**。
+
+🔴 **三条结论**：
+
+1. **alpha 完全在高流动性档，低流动性档是负的**。单调性（low −0.36 → mid 1.12 → high 5.84）
+   在样本内和 OOS 都成立 ⇒ 不是抽样偶然，是结构效应。
+2. **alpha 不是流动性溢价**——恰恰相反，越清淡越无效。这打掉了「容量不足」的担忧：
+   能买得到的大票才是 alpha 所在。
+3. **高流动性档 t=5.84 > 全池 4.13（+41%），年化 +11.10% > +7.03%**，
+   并且解决了全池版 2026 年 t=0.34 的软肋（升到 2.15）。
+
+机制解释：隔夜 gap down 如果是**高流动性大票**，大概率是真实利空（机构在卖，信息被定价）；
+低流动性小票的隔夜 gap 更多是撮合稀疏产生的噪声，不含可交易信息。
+
+🔴 **实盘含义：只做高流动性档（成交额前 1/3），不要摊到全池。**
+
 ---
 
 ## 3. 与 H=5（overnight sleeve）对比
@@ -123,19 +160,27 @@ H=10 是 5 日调仓 / 10 日持有，换手率远低于 overnight 版，成本�
 
 ## 4. 未解决的项（诚实列出）
 
-1. **2026 年样本不足**：walk-forward 2026 只有 12 期（t=0.34）。需 paper sleeve 前向验证补数据。
-2. **容量未测**：留 80% 等权 = 数千只票，实际资金规模下的冲击成本未评估。0.80% 成本假设已是保守上限，但流动性分层未做。
+1. **2026 年样本不足**：全池版 walk-forward 2026 只有 12 期（t=0.34）。
+   **高流动性档已解决**（同 12 期，t=2.15）——但仍需 paper sleeve 前向验证补真数据。
+2. **容量只做了代理**：流动性分层证明 alpha 在能买得到的大票上，但**具体资金规模下的
+   冲击成本**未实测（0.80% 成本是假设，不是滑点模型）。
 3. **科创板不适用**：t=1.10。若实盘需排除 688/689。
-4. **未上 prod**：只在 runner 跑 paper sleeve，没有接入生产推荐管线（排除过滤器是分散化 sleeve，不套 top-N）。
+4. **未上 prod**：只在 runner 跑 paper sleeve，没有接入生产推荐管线（排除过滤器是分散化
+   sleeve 而不是选股信号，probe-b 已证明套 top-N 是负效应）。
+5. **分层阈值固定 1/3 未扫**：只测了三分位，没扫 20%/40%。这是分层分析不是调参，
+   但阈值敏感性仍未知。
 
 ---
 
 ## 5. 判决
 
-**H=10 排除过滤器 = 可交易的真 alpha。**
+**H=10 排除过滤器 = 可交易的真 alpha；高流动性档是更优实现。**
 
-五层验证（walk-forward / β 归因 / 安慰剂 / 分板块 / 成本）全部通过。
-β=0.986（零杠杆）、α t=4.23（全项目最高）、p=0.0196（显著）、主板+创业板强、0.80% 成本下仍正。
+六层验证（walk-forward / β 归因 / 安慰剂 / 分板块 / 成本 / 流动性）全部通过。
+β=0.986（零杠杆）、全池 α t=4.23、p=0.0196、主板+创业板强、
+**高流动性档 OOS t=5.84 / 年化+11.10% / 分年全正**、0.80% 成本下 kept 仍 +11.88%/年。
+
+**实盘实现建议：只做成交额前 1/3 的票，STEP=5 调仓、H=10 持有。**
 
 下一步：paper sleeve 前向验证累积 20+ 调仓期后复核。
 
@@ -144,9 +189,11 @@ H=10 是 5 日调仓 / 10 日持有，换手率远低于 overnight 版，成本�
 ## 附：复现命令
 
 ```bash
-# walk-forward
+# walk-forward（全池 / 分流动性档）
 python research/exclusion_walkforward_h10.py \
   --db data/astocks_raw.db --start 20230910 --end 20260909
+python research/exclusion_h10_liq_walkforward.py \
+  --db data/astocks_raw.db --tier high     # 或 low / mid / all
 
 # β 归因（含 H=5 / H=10 / STEP=10 三组）
 python research/beta_attribution_exclusion.py \
@@ -157,8 +204,10 @@ python research/exclusion_h10_placebo.py \
   --db data/astocks_raw.db --n-placebo 50
 
 # 分板块 + 成本敏感性
-python research/exclusion_h10_robustness.py \
-  --db data/astocks_raw.db
+python research/exclusion_h10_robustness.py --db data/astocks_raw.db
+
+# 流动性分层（样本内）
+python research/exclusion_h10_liquidity.py --db data/astocks_raw.db
 
 # paper sleeve 前向验证
 python research/exclusion_paper_sleeve_h10.py --db data/astocks_raw.db
