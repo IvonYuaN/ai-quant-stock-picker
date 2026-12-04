@@ -59,7 +59,8 @@ def _fmt_date(raw: str) -> str:
     return f"{raw[:4]}-{raw[4:6]}-{raw[6:]}"
 
 
-def daily_track(db_path: str, date_str: str, tier: str = "all") -> dict | None:
+def daily_track(db_path: str, date_str: str, tier: str = "all",
+                top_n: int = 0) -> dict | None:
     """记录一个调仓期：T 日信号 → T 日收盘买 → T+H 收盘卖（close-to-close）。
 
     tier: all / low / mid / high（按 T 日成交额三分位；规则只用当日截面，无未来数据）
@@ -132,6 +133,13 @@ def daily_track(db_path: str, date_str: str, tier: str = "all") -> dict | None:
             conn.close()
             return None
 
+    # 持仓宽度截断：按成交额降序保留前 top_n（只是截断，不是按打分选优）
+    # 🔴 1777 只等权不可执行（每次 1777 笔单）。N=500 的 OOS t=5.98 / 年化 +15.30%
+    # 反而优于全档（t=5.86 / +11.10%）—— 见验证报告 2.9 节。
+    if top_n and len(stock_data) > top_n:
+        ranked_t = sorted(stock_data, key=lambda x: turnover[x], reverse=True)[:top_n]
+        stock_data = {c: stock_data[c] for c in ranked_t}
+
     # 排除法
     sorted_on = sorted(stock_data.items(), key=lambda x: x[1][0])
     sorted_in = sorted(stock_data.items(), key=lambda x: x[1][1])
@@ -195,6 +203,7 @@ def daily_track(db_path: str, date_str: str, tier: str = "all") -> dict | None:
         "entry_date": date_str,           # T 日收盘买入
         "exit_date": _fmt_date(sell_date),  # T+H 日收盘卖出
         "tier": tier,
+        "top_n": top_n or None,
         "n_pool": n,
         "n_kept": len(kept),
         "basket_ret_pct": round(basket_ret * 100, 4),
@@ -243,14 +252,17 @@ def main(argv=None) -> int:
     ap.add_argument("--start", default="", help="回填起始日期")
     ap.add_argument("--end", default="", help="回填结束日期")
     ap.add_argument("--summary", action="store_true", help="只打印累积统计")
+    ap.add_argument("--top-n", type=int, default=0,
+                    help="持仓宽度上限（按成交额降序截断）。500 是 OOS 验证过的最优点")
     ap.add_argument("--tier", default="all", choices=["all", "low", "mid", "high"],
                     help="流动性档（按当日成交额三分位；非 all 时账本自动分流到独立文件）")
     args = ap.parse_args(argv)
 
     # 账本按 tier 分流：不同档位是不同策略，混在一个账本里统计会串味
     global LEDGER
-    if args.tier != "all":
-        LEDGER = HERE / f"exclusion_sleeve_h10_{args.tier}.json"
+    if args.tier != "all" or args.top_n:
+        suffix = args.tier + (f"_n{args.top_n}" if args.top_n else "")
+        LEDGER = HERE / f"exclusion_sleeve_h10_{suffix}.json"
 
     db_path = args.db or str(Path.home() / "A股量化分析数据" / "astocks_raw.db")
     if not Path(db_path).exists():
@@ -282,7 +294,7 @@ def main(argv=None) -> int:
             d_str = _fmt_date(d)
             if d_str in existing_dates:
                 continue
-            rec = daily_track(db_path, d_str, args.tier)
+            rec = daily_track(db_path, d_str, args.tier, args.top_n)
             if rec:
                 new_records.append(rec)
                 print(f"  {d_str}: basket={rec['basket_ret_pct']:+.4f}%  "
@@ -327,7 +339,7 @@ def main(argv=None) -> int:
             return 2
         print(f"DB 最新可记录: {date_str}（T），T+H={_fmt_date(future[0][0])}")
 
-    rec = daily_track(db_path, date_str, args.tier)
+    rec = daily_track(db_path, date_str, args.tier, args.top_n)
     if rec is None:
         print(f"无法记录 {date_str}（数据不足或池子太小）", file=sys.stderr)
         return 1

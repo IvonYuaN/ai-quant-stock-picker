@@ -54,6 +54,9 @@ def main(argv=None) -> int:
     ap.add_argument("--high-pct", type=float, default=33.3,
                     help="high 档取成交额前百分之几（默认 33.3 = 三分位）。"
                          "扫 20/33/40 可判断分层阈值是否被过拟合到精确 1/3")
+    ap.add_argument("--top-n", type=int, default=0,
+                    help="截断到成交额前 N 只（0=不截断）。用于回答「能少下多少笔单」："
+                         "1777 只等权不可执行，需确认截断到几百只后 alpha 是否还在")
     ap.add_argument("--out", default="")
     args = ap.parse_args(argv)
 
@@ -143,7 +146,10 @@ def main(argv=None) -> int:
             else:
                 third = n // 3
                 pool = ranked[:third] if args.tier == "low" else ranked[third: 2 * third]
-        if len(pool) < 100:
+        if args.top_n and len(pool) > args.top_n:
+            # 按成交额降序保留前 N（只是截断流动性最好的，不引入选优偏差）
+            pool = sorted(pool, key=lambda x: feats[x][2], reverse=True)[: args.top_n]
+        if len(pool) < 20:
             return None
         m = len(pool)
         k = max(1, m // 10)
@@ -259,6 +265,7 @@ def main(argv=None) -> int:
     summary = {
         "probe": "exclusion_h10_liquidity_walkforward",
         "tier": args.tier,
+        "top_n": args.top_n or None,
         "high_pct": args.high_pct if args.tier == "high" else None,
         "step": STEP,
         "horizon": H,
