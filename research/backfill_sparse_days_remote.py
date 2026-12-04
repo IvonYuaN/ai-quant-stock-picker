@@ -80,7 +80,7 @@ def main() -> int:
         f.write("INSERT OR IGNORE INTO daily_qfq"
                 "(ts_code, trade_date, open, high, low, close_qfq, volume, amount, close) VALUES")
         chunks = [",".join("(" + ",".join(
-            "NULL" if x is None else (repr(x) if isinstance(x, str) else x)
+            "NULL" if x is None else (repr(x) if isinstance(x, str) else str(x))
             for x in r) + ")" for r in rows[i:i + 200])
             for i in range(0, len(rows), 200)]
         f.write("\n".join(chunks) + ";\nCOMMIT;\n")
