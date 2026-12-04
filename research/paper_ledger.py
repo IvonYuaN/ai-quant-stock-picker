@@ -156,7 +156,6 @@ def ingest(led: dict, sid: str, signals: list[dict], date: str, phase: str,
     """把策略信号记入 sleeve：按排序依次占用资金，占不到仓的也照记（统计视角）。"""
     s = led["sleeves"][sid]
     rules = s["rules"]
-    locked = set(locked_codes or ())
     bought, skipped = [], []
     for sig in signals:
         key = "%s|%s|%s" % (sig["code"], date, phase)

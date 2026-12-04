@@ -63,17 +63,19 @@ def test_report_table_shows_verdict_column(tmp_path, monkeypatch):
     用空账本渲染 —— 这正是最容易骗人的状态：所有数字列都是 `—`，
     唯一能说明方向的就是判决。
 
-    🔴 2026-12-01：P6 已停用 ⇒ 不在账本里 ⇒ 报告表格 5 行（4 已否证 + 1 未过门），
-    不是 6 行。停用的 sleeve 不出现在报告里 —— 它不跑、不记账、不占资金。
+    🔴 2026-12-04 更正计数：P4 于 2026-12-01 由 `unverified` 改为 `rejected`
+    （高开半已测超额 −0.33% / t−5.69，加条件不能改符号）⇒ 已否证的有
+    P1/P2/P3/P4/P5 共 **5 个**，不是 4 个。P6 仍停用（enabled=False）⇒ 不进账本。
+    此前断言写死 4，等于让测试守着「P4 未过门」的过时事实。
     """
     monkeypatch.setattr(pl, "LEDGER", tmp_path / "arena.json")
     pl.save(pl._blank())
     html = pr.render()
 
     assert "判决（已做的证据）" in html, "报告表格少了一列判决"
-    # 四个已否证 + 一个未验证（P6 已停用，不在账本里）
-    assert html.count("❌已否证") == 4
-    assert html.count("⏳未过门") == 1
+    # 五个已否证（P1/P2/P3/P4/P5）+ P6 已停用不在账本里
+    assert html.count("❌已否证") == 5
+    assert html.count("⏳未过门") == 0
     # 假设文字仍然保留（判决不替代假设，两者都要）
     assert "情绪接力" in html
 
@@ -97,8 +99,19 @@ def test_rejected_exposure_is_value_weighted_not_count_weighted():
 
     六个 sleeve 名义各一万，但有四个空仓 ⇒ 真实敞口只落在 P1/P2/P4 上。
     按「6 个里 5 个被否」会报 83%，按钱算是 (P1+P2)/(P1+P2+P4)。
+
+    🔴 2026-12-04：P4 已判 rejected，真实表里不再有 unverified 的 sleeve，
+    66.3% 这个读数自然消失（全否 ⇒ 100%）。但「按钱算」的原则仍是这条测试的
+    主体，故用 specs 注入一个 unverified 的 P4 来保住该场景。
     """
-    rx = pr.rejected_exposure(_ov(P1=27497.0, P2=0.0, P3=0.0, P4=13947.0, P5=0.0, P6=0.0))
+    # 未在 specs 里声明的 sid 会落到默认 unverified，所以 P1 必须显式声明 rejected
+    specs = {
+        "P1": {"evidence_state": "rejected", "evidence": "x"},
+        "P4": {"evidence_state": "unverified", "evidence": "x"},
+    }
+    rx = pr.rejected_exposure(
+        _ov(P1=27497.0, P2=0.0, P3=0.0, P4=13947.0, P5=0.0, P6=0.0), specs=specs
+    )
     assert rx["total"] == 41444.0
     assert rx["rejected"] == 27497.0
     assert rx["rejected_pct"] == 66.3          # 不是 83.3
@@ -119,27 +132,41 @@ def test_empty_book_says_nothing_instead_of_zero_percent():
 
 
 def test_rejected_banner_names_every_rejected_sleeve():
-    """横幅必须点名是哪几个 sleeve —— 只说「66%」读者没法去撤。"""
+    """横幅必须点名是哪几个 sleeve —— 只说「66%」读者没法去撤。
+
+    🔴 2026-12-04：P4 已判 rejected ⇒ P1/P4/P6 全部落在否证档，占比 100%。
+    此前断言 75.9% 是 P4 还是 unverified 时代的读数。
+    """
     html = pr._rejected_html(_ov(P1=27497.0, P6=3947.0, P4=10000.0))
-    assert "66.3%" not in html          # 这个组合是 76.0%，防止照抄上一个用例
-    assert "75.9%" in html
+    assert "66.3%" not in html          # 防止照抄别的用例
+    assert "100.0%" in html
     assert "P1" in html and "P6" in html
     assert "P4" in html   # P4 已判 rejected，必须出现在否证横幅
 
 
 def test_rejected_banner_is_not_a_no_op_when_nothing_is_rejected():
-    """全部干净时也要有一行 —— 否则「横幅不出现」会被误读成「这条逻辑没跑」。"""
-    html = pr._rejected_html(_ov(P4=8000.0))
+    """全部干净时也要有一行 —— 否则「横幅不出现」会被误读成「这条逻辑没跑」。
+
+    真实策略表里现在全是 rejected，所以用 specs 注入一个 passed 的 sleeve
+    来覆盖「没有一分钱」分支。
+    """
+    specs = {"P4": {"evidence_state": "passed", "evidence": "x"}}
+    html = pr._rejected_html(_ov(P4=8000.0), specs=specs)
     assert "没有一分钱" in html
 
 
 def test_composition_splits_by_state_not_just_rejected():
     """敞口必须按状态拆全 —— 只报「否证 80.5%」会让读者以为剩下 19.5% 是好的。
 
-    而真实剩下的那个（P4）是 `unverified`，它已测的那一半是 −0.33%/t−5.69。
-    **「不是坏消息」不等于「是好消息」**，两者必须分开印。
+    `**「不是坏消息」不等于「是好消息」**，两者必须分开印。
+    真实表里 P4 已判 rejected，用 specs 注入 unverified 来保住这条分支的覆盖。
     """
-    comp = pr.exposure_by_verdict(_ov(P1=27497.0, P4=8423.0, P6=3947.0))
+    specs = {
+        "P1": {"evidence_state": "rejected", "evidence": "x"},
+        "P4": {"evidence_state": "unverified", "evidence": "x"},
+        "P6": {"evidence_state": "rejected", "evidence": "x"},
+    }
+    comp = pr.exposure_by_verdict(_ov(P1=27497.0, P4=8423.0, P6=3947.0), specs=specs)
     by = comp["by_state"]
     assert set(by) == {"rejected", "unverified"}
     assert by["rejected"]["value"] == 31444.0
@@ -149,7 +176,12 @@ def test_composition_splits_by_state_not_just_rejected():
 
 def test_banner_names_the_unverified_remainder():
     """剩下一部分必须带状态名出现，否则横幅留了个「剩下应该是好的」的口子。"""
-    html = pr._rejected_html(_ov(P1=27497.0, P4=8423.0, P6=3947.0))
+    specs = {
+        "P1": {"evidence_state": "rejected", "evidence": "x"},
+        "P4": {"evidence_state": "unverified", "evidence": "x"},
+        "P6": {"evidence_state": "rejected", "evidence": "x"},
+    }
+    html = pr._rejected_html(_ov(P1=27497.0, P4=8423.0, P6=3947.0), specs=specs)
     assert "其余" in html
     assert "未过门" in html and "P4" in html
 

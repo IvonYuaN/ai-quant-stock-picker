@@ -68,7 +68,7 @@ def main(argv=None) -> int:
 
     sym_file = args.symbols_file
     if sym_file and Path(sym_file).exists():
-        codes = [l.strip() for l in Path(sym_file).read_text().splitlines() if l.strip()]
+        codes = [line.strip() for line in Path(sym_file).read_text().splitlines() if line.strip()]
     else:
         conn = sqlite3.connect(db_path)
         rows = conn.execute(
@@ -104,7 +104,6 @@ def main(argv=None) -> int:
 
     # 交易日历
     all_dates = sorted({d for v in by_code.values() for d, _ in v})
-    date_idx = {d: i for i, d in enumerate(all_dates)}
     print(f"交易日历: {len(all_dates)} 日 ({all_dates[0]} ~ {all_dates[-1]})")
 
     results = {}

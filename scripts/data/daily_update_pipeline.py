@@ -44,6 +44,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterable
 
+# 与 update_sqlite_daily.py 同路：red-line 守卫禁止裸 date.today()，
+# 统一走项目时钟（上海时区），否则 UTC 机器上「今天」会错一天。
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from aqsp.core.time import today_shanghai  # noqa: E402
+
 # 覆盖率下限：全市场活跃票约 5150~5300。留 12% 余量吸收停牌/退市波动。
 MIN_COVERAGE_ROWS = 4500
 # 腾讯并发上限：实测 8 并发跑两轮后被 HTTP 501 封，4 并发稳定。
@@ -176,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     explicit = [d.strip() for d in args.dates.split(",") if d.strip()] if args.dates else None
     today = (
         date.fromisoformat(args.today) if args.today
-        else date.today()
+        else today_shanghai()
     )
 
     targets = resolve_target_dates(db, explicit, today)

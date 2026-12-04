@@ -214,7 +214,7 @@ def main(argv=None) -> int:
                 yearly[year].append(excess_rebal[rebal_idx])
                 rebal_idx += 1
 
-    print(f"\n分年:")
+    print("\n分年:")
     for year in sorted(yearly):
         vals = yearly[year]
         ym = sum(vals) / len(vals)
