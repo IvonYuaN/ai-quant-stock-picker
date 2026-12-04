@@ -51,6 +51,9 @@ def main(argv=None) -> int:
     ap.add_argument("--start", default="20230910")
     ap.add_argument("--end", default="20260909")
     ap.add_argument("--tier", default="high", choices=["all", "low", "mid", "high"])
+    ap.add_argument("--high-pct", type=float, default=33.3,
+                    help="high 档取成交额前百分之几（默认 33.3 = 三分位）。"
+                         "扫 20/33/40 可判断分层阈值是否被过拟合到精确 1/3")
     ap.add_argument("--out", default="")
     args = ap.parse_args(argv)
 
@@ -134,13 +137,12 @@ def main(argv=None) -> int:
             pool = codes_list
         else:
             ranked = sorted(codes_list, key=lambda x: feats[x][2])
-            third = n // 3
-            if args.tier == "low":
-                pool = ranked[:third]
-            elif args.tier == "mid":
-                pool = ranked[third: 2 * third]
+            if args.tier == "high":
+                keep = max(1, int(round(n * args.high_pct / 100.0)))
+                pool = ranked[n - keep:]
             else:
-                pool = ranked[2 * third:]
+                third = n // 3
+                pool = ranked[:third] if args.tier == "low" else ranked[third: 2 * third]
         if len(pool) < 100:
             return None
         m = len(pool)
