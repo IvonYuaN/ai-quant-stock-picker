@@ -45,6 +45,7 @@ def _tstat(vals: list[float]) -> tuple[float | None, float, int]:
 
 
 def main(argv=None) -> int:
+    global H
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--db", default="")
     ap.add_argument("--symbols-file", default="")
@@ -54,11 +55,14 @@ def main(argv=None) -> int:
     ap.add_argument("--high-pct", type=float, default=33.3,
                     help="high 档取成交额前百分之几（默认 33.3 = 三分位）。"
                          "扫 20/33/40 可判断分层阈值是否被过拟合到精确 1/3")
+    ap.add_argument("--horizon", type=int, default=10,
+                    help="持有期覆盖（默认 10）。矩阵显示 H=20 的净收益远高于 H=10，需 WF 复核")
     ap.add_argument("--top-n", type=int, default=0,
                     help="截断到成交额前 N 只（0=不截断）。用于回答「能少下多少笔单」："
                          "1777 只等权不可执行，需确认截断到几百只后 alpha 是否还在")
     ap.add_argument("--out", default="")
     args = ap.parse_args(argv)
+    H = args.horizon
 
     db_path = args.db or str(Path.home() / "A股量化分析数据" / "astocks_raw.db")
     if not Path(db_path).exists():
@@ -203,7 +207,7 @@ def main(argv=None) -> int:
     median_ex = sorted(excess_rebal)[n_rebal // 2]
     ratio = abs(mean_ex / median_ex) if median_ex != 0 else float("inf")
     t_ex, std_ex, _ = _tstat(excess_rebal)
-    annual_ex = mean_ex * (252 / STEP)
+    annual_ex = mean_ex * (252 / H)  # 🔴 重叠持仓：年化必须除 H 而非 STEP
     passed = (mean_ex > 0 and t_ex is not None and t_ex >= 2.0 and ratio <= 1.5)
 
     print(f"\nWalk-forward tier={args.tier} (STEP={STEP}, H={H}):")
@@ -250,7 +254,7 @@ def main(argv=None) -> int:
             "beta": round(beta, 4),
             "alpha_pct": round(alpha * 100, 4),
             "t_alpha": round(t_alpha, 2) if t_alpha else None,
-            "alpha_annual_pct": round(alpha * 100 * 252 / STEP, 2),
+            "alpha_annual_pct": round(alpha * 100 * 252 / H, 2),
             "pick_mean_pct": round(mp * 100, 4),
             "floor_mean_pct": round(mf * 100, 4),
             "verdict": "ALPHA" if (alpha > 0 and t_alpha and t_alpha >= 2.0)

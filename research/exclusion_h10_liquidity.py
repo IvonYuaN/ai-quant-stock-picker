@@ -178,7 +178,7 @@ def main(argv=None) -> int:
             "n_days": n,
             "mean_excess_pct": round(m * 100, 4),
             "t": round(t, 2) if t else None,
-            "annual_excess_pct": round(m * 100 * 252 / STEP, 2),
+            "annual_excess_pct": round(m * 100 * 252 / H, 2),
             "pass": bool(m > 0 and t is not None and t >= 2.0),
         }
         r = results[tier]

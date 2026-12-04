@@ -163,7 +163,7 @@ def main(argv=None) -> int:
             "n_days": n,
             "mean_excess_pct": round(m * 100, 4),
             "t": round(t, 2) if t else None,
-            "annual_excess_pct": round(m * 100 * 252 / STEP, 2),
+            "annual_excess_pct": round(m * 100 * 252 / H, 2),
             "pass": bool(m > 0 and t is not None and t >= 2.0),
         }
 
@@ -226,9 +226,9 @@ def main(argv=None) -> int:
             "kept_abs_pct": round(km * 100, 4),
             "floor_abs_pct": round(fm * 100, 4),
             "kept_t": round(kt, 2) if kt else None,
-            "kept_annual_pct": round(km * 100 * 252 / STEP, 2),
+            "kept_annual_pct": round(km * 100 * 252 / H, 2),
         }
-        print(f"  {c*100:.2f}%: kept={km*100:+.4f}%/期 (年化{km*100*252/STEP:+.2f}%)  "
+        print(f"  {c*100:.2f}%: kept={km*100:+.4f}%/期 (年化{km*100*252/H:+.2f}%)  "
               f"floor={fm*100:+.4f}%/期  t={kt:.2f}" if kt else
               f"  {c*100:.2f}%: kept={km*100:+.4f}%/期  floor={fm*100:+.4f}%/期")
 

@@ -190,7 +190,7 @@ def main(argv=None) -> int:
     median_ex = sorted(excess_rebal)[n_rebal // 2]
     ratio = abs(mean_ex / median_ex) if median_ex != 0 else float("inf")
     t_ex, std_ex, _ = _tstat(excess_rebal)
-    annual_ex = mean_ex * (252 / STEP)
+    annual_ex = mean_ex * (252 / H)  # 🔴 重叠持仓：H/STEP 批叠加，年化必须除 H
 
     passed = (mean_ex > 0 and t_ex is not None and t_ex >= 2.0 and ratio <= 1.5)
 

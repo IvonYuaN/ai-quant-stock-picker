@@ -223,12 +223,12 @@ def summary(records: list[dict]) -> dict:
             "n_records": n,
             "mean_excess_pct": round(mean, 4),
             "t": None,
-            "annual_excess_pct": round(mean * 252 / STEP, 2),
+            "annual_excess_pct": round(mean * 252 / H, 2),
             "verdict": "INSUFFICIENT",
         }
     std = math.sqrt(sum((x - mean) ** 2 for x in excesses) / (n - 1))
     t = mean / (std / math.sqrt(n)) if std > 1e-9 else None
-    annual = mean * (252 / STEP)
+    annual = mean * (252 / H)  # 🔴 重叠持仓：年化除 H
     ratio = abs(mean / sorted(excesses)[n // 2]) if sorted(excesses)[n // 2] != 0 else float("inf")
 
     return {

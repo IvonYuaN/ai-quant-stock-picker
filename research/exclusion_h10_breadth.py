@@ -172,7 +172,7 @@ def main(argv=None) -> int:
             "n_periods": n,
             "mean_excess_pct": round(mean_ex * 100, 4),
             "t": round(t_ex, 2) if t_ex else None,
-            "annual_excess_pct": round(mean_ex * 100 * 252 / STEP, 2),
+            "annual_excess_pct": round(mean_ex * 100 * 252 / H, 2),
             "pass": bool(mean_ex > 0 and t_ex is not None and t_ex >= 2.0),
         }
         r = results[N]
