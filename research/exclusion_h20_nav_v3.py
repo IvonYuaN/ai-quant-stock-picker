@@ -147,10 +147,14 @@ def main(argv=None) -> int:
                             continue
                         if cash < budget * 0.5:      # 钱不够，本轮就到这里
                             break
+                        # 🔴 每个 STEP 日**只建一个槽**（建完 break）。
+                        # 早期版本一次填满所有空槽 ⇒ 4 批 expire 全等于 di+H
+                        # ⇒ 4 批同时到期、再同时重建 ⇒ 变成「批量进出」而不是
+                        # 「错开滚动」，期数从 141 掉到 36，对账误差 4%~14%。
                         per = min(budget, cash) / len(pool)
                         shares = {c: per / pr for c, pr in pool.items() if pr > 0}
                         if not shares:
-                            continue
+                            break
                         spent = per * len(shares)
                         slots[si] = {"shares": shares, "cost": dict(pool),
                                      "expire": di + H}
@@ -158,6 +162,7 @@ def main(argv=None) -> int:
                         if not built_this_step:
                             built_this_step = True
                             built_pool = pool
+                        break
 
             # 3) 每日重估
             nav = cash
