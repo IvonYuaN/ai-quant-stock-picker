@@ -1,0 +1,21 @@
+{
+  "probe": "exclusion_low_liq_true_mdd",
+  "step": 5,
+  "horizon": 30,
+  "n_slots": 6,
+  "top_n": 500,
+  "cost_round_trip_pct": 0.15,
+  "start": "20230911",
+  "end": "20261106",
+  "n_days": 762,
+  "nav_first": 1.0,
+  "nav_last": 1.1313,
+  "cagr_pct": 4.16,
+  "true_mdd_pct": -26.12,
+  "mdd_trough_date": "20261030",
+  "floor_nav_last": 1.2376,
+  "floor_cagr_pct": 7.31,
+  "floor_true_mdd_pct": -30.71,
+  "mdd_attribution_pp": 4.59,
+  "delisting_treatment": "last-known-price (survivorship-biased)"
+}
