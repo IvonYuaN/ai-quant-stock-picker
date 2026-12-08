@@ -376,11 +376,14 @@ export const directionToneSitesUseChangeClass = [
  * helper 测试照样绿，页面又开始把「没数据」画成「0 次推送」。
  */
 const dataPage = pageSource("src/pages/DataPage.tsx");
+// 2026-12-08：03/04 两段抽成组件后，判读代码在 `PushHealthSection.tsx`。
+// 守卫跟着代码走 —— 这次挪动就是被下面三条断言逼出来的（改完立刻红了）。
+const pushSection = pageSource("src/components/aqsp/PushHealthSection.tsx");
 
-export const dataPageUsesPushHealthView = dataPage.includes("buildPushHealthView(");
-export const dataPageRendersPushCounts = dataPage.includes("pushView.counts.ok");
+export const dataPageUsesPushHealthView = pushSection.includes("buildPushHealthView(");
+export const dataPageRendersPushCounts = pushSection.includes("view.counts.ok");
 export const dataPageDoesNotFallbackPushCountsToZero =
-  !/pushHealth\.(ok_count|fail_count|skip_count)\s*\?\?\s*0/.test(dataPage);
+  !/payload\.(ok_count|fail_count|skip_count)\s*\?\?\s*0/.test(pushSection);
 
 /**
  * 推送状态的「日期归属」（#662 第二落点）。
@@ -396,6 +399,21 @@ export const todayPageGatesPushLineByHistorical =
 export const todayPagePassesHistoricalToPersistentBlock =
   todayWorkspace.includes("historical={data?.meta?.historical ?? false}");
 export const dataPageDeclaresHistoricalForPushSection =
-  dataPage.includes("const historical = data.meta?.historical ?? false");
+  dataPage.includes("const historical = data.meta?.historical ?? false") &&
+  dataPage.includes("<PushHealthSection historical={historical} />");
 export const dataPageExplainsHistoricalPushState =
-  dataPage.includes("推送状态只描述今天");
+  pushSection.includes("推送状态只描述今天");
+
+/**
+ * 快照读不到时，03/04 两段仍要渲染（2026-12-08）。
+ *
+ * 原来整页 `return <HeroState>读不到研究快照</HeroState>`，把「后端活着但快照没产出」
+ * 和「后端挂了」混成一句话 —— 而前者是早盘最常见的形态。这两段不依赖快照，
+ * 所以必须在**正常分支与降级分支各出现一次**。数次数比正则匹配整段 JSX 稳，
+ * 也不容易被格式化改动弄红。
+ */
+const countOf = (hay: string, needle: string): number => hay.split(needle).length - 1;
+
+export const dataPageRendersSystemSectionsInBothBranches =
+  countOf(dataPage, "<ServiceHealthSection") === 2 &&
+  countOf(dataPage, "<PushHealthSection") === 2;
