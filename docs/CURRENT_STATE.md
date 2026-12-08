@@ -709,6 +709,17 @@
   `FileNotFoundError` 单列（文件不存在 = 从未检查，不是损坏）；端点 `data` 带该标记，
   前端 `AlertInbox` 印「状态未知（事件簿损坏）」+ 明写「这不等于从未检查过」。
   后端 5 条 + 前端 2 条守卫，反向验证均转红归位。同样不进今晚 `668532a2` release。
+- **#662 推送健康展示面：已发布（2026-12-08 15:14–15:25）**。ref `668532a2` →
+  `8d8f5153`（#727），rollback `fc54fea7`。端点 404 → 200；回流前 `available:false` +
+  `ok_count:null`（**不是 0**），回流后 `available:true / is_today:true`。
+  制品 `index.html` sha256 `bbbd746a…` 与预置制品逐字一致，公网 200，`nginx -t` 通过。
+  **面板第一次有数据就抓到 `errcode 850003`（企微机器人消息权限过期）** —— 见 §状态 / issue #728。
+- **回流调度补全（#727，`8d8f5153`）**：`fetch_paper_arena.sh` / `fetch_push_health.sh`
+  此前**没有任何调度方**（`push_health.json` 从未被拉过，面板 404 是「没人拉」不是「没数据」）。
+  新增 `bt_task.sh fetch-runner-artifacts`（cron `40 15 * * *`），与其它定时任务同范式：
+  cron 只调 `release_task_entrypoint.sh`，脚本由 immutable release 提供。
+  🔴 两个脚本用 exit 2/3 表达「无产物 / 远端更旧」——**判定不是故障**，故新增
+  `run_best_effort_script`（吞退出码 + `[WARN]` 日志），避免正常判定把 cron 标红、淹没真故障。
 
 **`outputs/`（阶段产物）**
 - 属本地工作区产物，`outputs/` 已被 `.gitignore`；不在仓库历史中，按需本地清理即可。
