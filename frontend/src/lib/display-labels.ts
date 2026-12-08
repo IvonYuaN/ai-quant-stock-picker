@@ -199,6 +199,9 @@ const SKIP_REASON_LABELS: LabelMap = {
   no_fill: "今日无成交",
   no_pushable: "有成交，但模式全部未过门/已否证",
   duplicate: "内容与上次推送相同",
+  // 🔴 「取数失败」不是「确实没信号」。两者都表现为「没推送」，但对用户是
+  // 完全相反的行动：前者该去修数据源，后者可以放心不管（M35）。
+  detection_failed: "本轮检测取数失败，信号未知（不等于没有信号）",
   other: "未归类",
 };
 
