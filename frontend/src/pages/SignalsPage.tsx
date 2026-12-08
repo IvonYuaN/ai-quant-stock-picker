@@ -94,8 +94,8 @@ export function SignalsPage() {
             </ul>
           ) : null}
           <p className="aq-note aq-tone-warn">
-            新鲜度、命中率、超额与明细都依赖这份台账；台账不可用时一律不展示。
-            下面的 0 与「无记录」都不代表实际为空。
+            新鲜度、命中率、超额与明细都依赖这份台账，这里一律不展示：
+            那些位置的 0 与「无记录」只是占位值，不代表实际为空。
           </p>
         </section>
       </div>

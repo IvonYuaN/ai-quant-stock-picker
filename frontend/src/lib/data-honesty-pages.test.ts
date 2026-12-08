@@ -267,7 +267,7 @@ export const signalsUnavailableReturnsBeforeDataSections = Boolean(unavailableBl
   && unavailableBlock![0].includes("台账尚未可用")
   && !unavailableBlock![0].includes('aria-label="信号新鲜度"');
 export const signalsUnavailableLabelsPlaceholderZeros =
-  signalsPageSource.includes("下面的 0 与「无记录」都不代表实际为空");
+  signalsPageSource.includes("那些位置的 0 与「无记录」只是占位值");
 
 /**
  * M26（监控页失败后仍显示「正在读取」，2026-11-25）。
