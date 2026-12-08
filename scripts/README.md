@@ -47,6 +47,8 @@ scripts/
 **常用脚本**:
 - `deploy_dashboard.sh` - 部署仪表板到远程服务器
 - `deploy_immutable_release.sh` - 不可变发布部署
+- `build_frontend_dist.sh` - 构建可溯源的前端制品（写 `.aqsp-dist-manifest`，供
+  `--frontend-dist-source` 发布时校验来源；见 issue #710）
 - `install_server_cron.sh` - 安装服务器端定时任务
 - `install_vibe_research_systemd.sh` - 安装 vibe-research systemd 服务
 - `init_server_runtime.sh` - 初始化服务器运行时环境

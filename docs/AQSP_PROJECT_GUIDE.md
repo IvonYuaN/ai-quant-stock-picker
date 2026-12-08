@@ -183,6 +183,14 @@ RPS 相对强度、放量突破、均线缩量回踩、碗口反弹、低波趋�
 - **prod 自动链路**：`release_task_entrypoint.sh` 显式 `export AQSP_RUNTIME_DATA_ROOT=/opt/aqsp/data` + `export AQSP_PROJECT_ROOT=<release>` + `exec timeout 3600 bt_task.sh`（`:183`）。
 - **npm-free fast path**（2C/1.6G 防 OOM）：复用当前 release 的 `frontend/node_modules` + `dist`（`cp -a`）新 release 目录，再 `--skip-frontend-build --skip-restart`，最后手工 `systemctl restart aqsp-vibe-research-api/-preview`（PR #229/#230 均走此路径）。直接构建前会读取 `/proc/meminfo` 的 `MemAvailable`；默认低于 1024 MiB 就快速失败，避免 Node 堆上限掩盖进程总 RSS 对 1.6 GiB 主机的压力。阈值可由 `AQSP_DEPLOY_MIN_FRONTEND_BUILD_MEMORY_MIB` 覆盖；本次 OOM 前的可用内存采样约 711 MiB。
 - `INHERIT_DATA=true`（默认）切割时把 `data/` + `reports/` 从 current 继承进新 release。
+- **预构建制品必须自证来源（#710）**：`--frontend-dist-source` 的目录里必须有
+  `.aqsp-dist-manifest`（由 `scripts/deploy/build_frontend_dist.sh` 生成），其 `ref`
+  要与本次解析出的 commit 逐字相等，否则 `verify_prebuilt_frontend_provenance` 直接
+  fail。理由：`--frontend-dist-sha256` 只证明「字节没变」，**不证明是哪个 commit 编的**
+  —— 拿 A 版本的 dist 配 B 版本的 `--ref` 发布，哈希校验全过而线上是另一套前端。
+  构建助手同时拒绝脏树构建（脏树产物不对应任何 commit），并校验 `index.html` 引用的
+  本地资源齐全（部分 rsync 会造成线上白屏）。清单在复制进 `frontend/dist` 前被删除，
+  不会成为可访问的静态文件。
 
 **判红/回滚**：`/api/health` 看 `release_sha` 与 `readlink -f .../aqsp-scheduler-current` 是否一致；回滚改软链即可。
 

@@ -620,6 +620,17 @@
   `realized_pnl` 只累加有据成交，另出 `realized_pnl_unknown_count`；
   前端 `normalizeClosed` 改用 `asNullableNumber`（`asNumber` 会把 null 折回 0，白改）。
 
+- 🔴 **预构建前端制品与 `--ref` 未绑定（issue #710，已修）**：`--frontend-dist-source`
+  只校验「上传的 `index.html` 与操作者给的 sha256 一致」，**证明不了它属于哪个 commit**
+  —— 拿 A 版本构建的 dist 配 B 版本的 `--ref` 发布，哈希校验全过，线上却是另一套前端。
+  2026-12-08 实测撞上：要确认 `/tmp/aqsp-dist-deploy` 真出自 `668532a2`，只能人工去
+  bundle 里 grep 只有该 commit 才有的文案（`策略验证结果已…` 四条），**那是猜不是校验**。
+  修法：新增 `scripts/deploy/build_frontend_dist.sh`（拒绝脏树构建、写
+  `.aqsp-dist-manifest` 记全 sha + index sha256、校验 index 引用资源齐全）；
+  `deploy_immutable_release.sh` 的 `verify_prebuilt_frontend_provenance` 要求清单
+  `ref` 与本次解析出的 commit 逐字相等，**缺清单即 fail-closed**。清单复制进 dist 前删除
+  （不能留在 nginx 托管目录里）。
+
 **`outputs/`（阶段产物）**
 - 属本地工作区产物，`outputs/` 已被 `.gitignore`；不在仓库历史中，按需本地清理即可。
 
