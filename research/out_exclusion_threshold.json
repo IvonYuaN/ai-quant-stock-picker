@@ -1,0 +1,97 @@
+{
+  "probe": "exclusion_threshold_sensitivity",
+  "window": "20230910~20260909",
+  "cost_round_trip_pct": 0.15,
+  "results": {
+    "s5_5%": {
+      "step": 5,
+      "percentile": 0.05,
+      "n_periods": 129,
+      "mean_excess_pct": 0.0642,
+      "median_excess_pct": 0.08,
+      "ratio": 0.8,
+      "t": 4.19,
+      "annual_excess_pct": 3.24,
+      "pass": true
+    },
+    "s5_10%": {
+      "step": 5,
+      "percentile": 0.1,
+      "n_periods": 129,
+      "mean_excess_pct": 0.0805,
+      "median_excess_pct": 0.1068,
+      "ratio": 0.75,
+      "t": 3.4,
+      "annual_excess_pct": 4.06,
+      "pass": true
+    },
+    "s5_15%": {
+      "step": 5,
+      "percentile": 0.15,
+      "n_periods": 129,
+      "mean_excess_pct": 0.0854,
+      "median_excess_pct": 0.1229,
+      "ratio": 0.7,
+      "t": 2.8,
+      "annual_excess_pct": 4.31,
+      "pass": true
+    },
+    "s5_20%": {
+      "step": 5,
+      "percentile": 0.2,
+      "n_periods": 129,
+      "mean_excess_pct": 0.0916,
+      "median_excess_pct": 0.123,
+      "ratio": 0.74,
+      "t": 2.43,
+      "annual_excess_pct": 4.62,
+      "pass": true
+    },
+    "s10_5%": {
+      "step": 10,
+      "percentile": 0.05,
+      "n_periods": 64,
+      "mean_excess_pct": 0.1034,
+      "median_excess_pct": 0.0998,
+      "ratio": 1.04,
+      "t": 4.04,
+      "annual_excess_pct": 2.61,
+      "pass": true
+    },
+    "s10_10%": {
+      "step": 10,
+      "percentile": 0.1,
+      "n_periods": 64,
+      "mean_excess_pct": 0.1404,
+      "median_excess_pct": 0.1473,
+      "ratio": 0.95,
+      "t": 3.18,
+      "annual_excess_pct": 3.54,
+      "pass": true
+    },
+    "s10_15%": {
+      "step": 10,
+      "percentile": 0.15,
+      "n_periods": 64,
+      "mean_excess_pct": 0.1651,
+      "median_excess_pct": 0.1342,
+      "ratio": 1.23,
+      "t": 2.86,
+      "annual_excess_pct": 4.16,
+      "pass": true
+    },
+    "s10_20%": {
+      "step": 10,
+      "percentile": 0.2,
+      "n_periods": 64,
+      "mean_excess_pct": 0.1968,
+      "median_excess_pct": 0.1822,
+      "ratio": 1.08,
+      "t": 2.76,
+      "annual_excess_pct": 4.96,
+      "pass": true
+    }
+  },
+  "prior_percentile": 0.1,
+  "verdict": "PASS"
+}

@@ -1,0 +1,74 @@
+{
+  "probe": "exclusion_component_test",
+  "window": "20230910~20260909",
+  "cost_round_trip_pct": 0.15,
+  "results": {
+    "s5_A_overnight_only": {
+      "step": 5,
+      "label": "A_overnight_only",
+      "n_periods": 129,
+      "mean_excess_pct": 0.0584,
+      "median_excess_pct": 0.0482,
+      "ratio": 1.21,
+      "t": 4.43,
+      "annual_excess_pct": 2.94,
+      "pass": true
+    },
+    "s5_B_intraday_only": {
+      "step": 5,
+      "label": "B_intraday_only",
+      "n_periods": 129,
+      "mean_excess_pct": 0.0356,
+      "median_excess_pct": 0.0544,
+      "ratio": 0.65,
+      "t": 1.66,
+      "annual_excess_pct": 1.79,
+      "pass": false
+    },
+    "s5_C_both": {
+      "step": 5,
+      "label": "C_both",
+      "n_periods": 129,
+      "mean_excess_pct": 0.0806,
+      "median_excess_pct": 0.1068,
+      "ratio": 0.76,
+      "t": 3.39,
+      "annual_excess_pct": 4.06,
+      "pass": true
+    },
+    "s10_A_overnight_only": {
+      "step": 10,
+      "label": "A_overnight_only",
+      "n_periods": 64,
+      "mean_excess_pct": 0.0809,
+      "median_excess_pct": 0.0679,
+      "ratio": 1.19,
+      "t": 3.08,
+      "annual_excess_pct": 2.04,
+      "pass": true
+    },
+    "s10_B_intraday_only": {
+      "step": 10,
+      "label": "B_intraday_only",
+      "n_periods": 64,
+      "mean_excess_pct": 0.0799,
+      "median_excess_pct": 0.105,
+      "ratio": 0.76,
+      "t": 2.33,
+      "annual_excess_pct": 2.01,
+      "pass": true
+    },
+    "s10_C_both": {
+      "step": 10,
+      "label": "C_both",
+      "n_periods": 64,
+      "mean_excess_pct": 0.1407,
+      "median_excess_pct": 0.1466,
+      "ratio": 0.96,
+      "t": 3.18,
+      "annual_excess_pct": 3.55,
+      "pass": true
+    }
+  },
+  "verdict": "PASS"
+}

@@ -1,0 +1,56 @@
+{
+  "probe": "beta_attribution_exclusion",
+  "window": "20230910~20260909",
+  "cost_round_trip_pct": 0.15,
+  "results": {
+    "5_5": {
+      "n_periods": 129,
+      "mean_pick_pct": 0.4053,
+      "mean_floor_pct": 0.3247,
+      "beta": 0.9947,
+      "alpha_pct": 0.0824,
+      "t_alpha": 3.48,
+      "verdict": "ALPHA",
+      "step": 5,
+      "horizon": 5,
+      "mean_excess_pct": 0.0806,
+      "t_excess": 3.39,
+      "annual_excess_pct": 4.06,
+      "annual_pick_pct": 20.43,
+      "annual_floor_pct": 16.36
+    },
+    "5_10": {
+      "n_periods": 128,
+      "mean_pick_pct": 0.8862,
+      "mean_floor_pct": 0.7686,
+      "beta": 0.986,
+      "alpha_pct": 0.1283,
+      "t_alpha": 4.23,
+      "verdict": "ALPHA",
+      "step": 5,
+      "horizon": 10,
+      "mean_excess_pct": 0.1175,
+      "t_excess": 3.75,
+      "annual_excess_pct": 5.92,
+      "annual_pick_pct": 44.66,
+      "annual_floor_pct": 38.74
+    },
+    "10_10": {
+      "n_periods": 64,
+      "mean_pick_pct": 0.8836,
+      "mean_floor_pct": 0.7429,
+      "beta": 0.9907,
+      "alpha_pct": 0.1476,
+      "t_alpha": 3.37,
+      "verdict": "ALPHA",
+      "step": 10,
+      "horizon": 10,
+      "mean_excess_pct": 0.1407,
+      "t_excess": 3.18,
+      "annual_excess_pct": 3.55,
+      "annual_pick_pct": 22.27,
+      "annual_floor_pct": 18.72
+    }
+  },
+  "verdict": "ALPHA"
+}

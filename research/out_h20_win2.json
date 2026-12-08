@@ -1,0 +1,20 @@
+{
+  "probe": "exclusion_h20_true_mdd",
+  "step": 5,
+  "horizon": 20,
+  "n_slots": 4,
+  "top_n": 500,
+  "high_pct": 33.3,
+  "cost_round_trip_pct": 0.15,
+  "n_days": 520,
+  "nav_first": 1.0,
+  "nav_last": 2.1289,
+  "cagr_pct": 44.22,
+  "true_mdd_pct": -32.61,
+  "mdd_trough_date": "20261103",
+  "batch_settled_mdd_pct": -31.87,
+  "floor_nav_last": 2.063,
+  "floor_cagr_pct": 42.04,
+  "floor_true_mdd_pct": -33.91,
+  "mdd_attribution_pp": 1.31
+}

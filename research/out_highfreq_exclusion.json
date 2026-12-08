@@ -1,0 +1,30 @@
+{
+  "probe": "highfreq_exclusion_filter",
+  "window": "20230910~20260909",
+  "cost_round_trip_pct": 0.15,
+  "results": {
+    "5": {
+      "step": 5,
+      "hold": 5,
+      "n_periods": 129,
+      "mean_excess_pct": 0.0806,
+      "median_excess_pct": 0.1068,
+      "ratio": 0.76,
+      "t": 3.39,
+      "annual_excess_pct": 0.04,
+      "pass": true
+    },
+    "10": {
+      "step": 10,
+      "hold": 10,
+      "n_periods": 64,
+      "mean_excess_pct": 0.1407,
+      "median_excess_pct": 0.1466,
+      "ratio": 0.96,
+      "t": 3.18,
+      "annual_excess_pct": 0.04,
+      "pass": true
+    }
+  },
+  "verdict": "PASS"
+}

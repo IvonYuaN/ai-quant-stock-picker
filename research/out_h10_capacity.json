@@ -1,0 +1,17 @@
+{
+  "probe": "exclusion_h10_capacity",
+  "step": 5,
+  "horizon": 10,
+  "high_pct": 33.3,
+  "impact_ratio": 0.01,
+  "safe_percentile": 10,
+  "window": "20230910~20260909",
+  "n_days_sampled": 143,
+  "n_high_median": 1777,
+  "turnover_p10_median": 223459938.99,
+  "turnover_p50_median": 393092815.83,
+  "capacity_p10": 3832337953.68,
+  "capacity_p50": 7010434719.87,
+  "per_stock_p10": 2156633.63,
+  "verdict": "SUFFICIENT"
+}

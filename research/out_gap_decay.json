@@ -1,0 +1,15 @@
+{
+  "probe": "overnight_gap_decay",
+  "pre": {
+    "n": 121,
+    "mean_pp": -1.3313,
+    "t": -6.75
+  },
+  "post": {
+    "n": 78,
+    "mean_pp": -2.1101,
+    "t": -6.72
+  },
+  "verdict": "非市场性衰减（全市场 gap 信号未衰减，排除过滤器的衰减是桶内/机制现象）",
+  "note": "spread<0: worst-overnight outperforms (small-cap mean reversion); exclusion filter works only inside liquid bucket"
+}

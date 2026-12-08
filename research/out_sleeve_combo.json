@@ -1,0 +1,26 @@
+{
+  "probe": "exclusion_sleeve_combo",
+  "step": 5,
+  "horizon_long": 20,
+  "n_periods": 141,
+  "years": 2.8,
+  "corr": 0.1138,
+  "forms": {
+    "H=1 overnight": {
+      "nav": 0.8652,
+      "cagr_pct": -5.04,
+      "mdd_pct": -13.59
+    },
+    "H=20": {
+      "nav": 1.149,
+      "cagr_pct": 5.09,
+      "mdd_pct": -31.87
+    },
+    "50/50 组合": {
+      "nav": 1.0061,
+      "cagr_pct": 0.22,
+      "mdd_pct": -18.97
+    }
+  },
+  "verdict": "COMBO_NOT_WORTH"
+}

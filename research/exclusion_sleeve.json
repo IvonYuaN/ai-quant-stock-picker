@@ -1,0 +1,301 @@
+{
+  "meta": {
+    "version": 2,
+    "created_at": "2026-12-01T15:54:25.520524+08:00",
+    "step": 5,
+    "cost_round_trip": 0.15,
+    "rule": "剔 overnight 最差 10% + intraday 最强 10%，留 80% 等权",
+    "entry": "T 日收盘买入（收盘竞价）",
+    "exit": "T+1 日开盘卖出（开盘竞价）",
+    "note": "前向纸上交易，无回测成分；只追踪，不下单；T+1 合规",
+    "last_updated": "2026-12-01"
+  },
+  "records": [
+    {
+      "date": "2023-09-18",
+      "signal_date": "2023-09-18",
+      "entry_date": "2023-09-18",
+      "exit_date": "2023-09-19",
+      "n_pool": 5251,
+      "n_kept": 4280,
+      "basket_ret_pct": -0.2231,
+      "floor_ret_pct": -0.2703,
+      "excess_pct": 0.0472
+    },
+    {
+      "date": "2023-09-25",
+      "signal_date": "2023-09-25",
+      "entry_date": "2023-09-25",
+      "exit_date": "2023-09-26",
+      "n_pool": 5269,
+      "n_kept": 4344,
+      "basket_ret_pct": -0.2752,
+      "floor_ret_pct": -0.3277,
+      "excess_pct": 0.0525
+    },
+    {
+      "date": "2023-10-10",
+      "signal_date": "2023-10-10",
+      "entry_date": "2023-10-10",
+      "exit_date": "2023-10-11",
+      "n_pool": 5258,
+      "n_kept": 4303,
+      "basket_ret_pct": 0.0396,
+      "floor_ret_pct": -0.0129,
+      "excess_pct": 0.0525
+    },
+    {
+      "date": "2023-10-17",
+      "signal_date": "2023-10-17",
+      "entry_date": "2023-10-17",
+      "exit_date": "2023-10-18",
+      "n_pool": 5268,
+      "n_kept": 4325,
+      "basket_ret_pct": -0.3455,
+      "floor_ret_pct": -0.4172,
+      "excess_pct": 0.0717
+    },
+    {
+      "date": "2023-10-24",
+      "signal_date": "2023-10-24",
+      "entry_date": "2023-10-24",
+      "exit_date": "2023-10-25",
+      "n_pool": 5266,
+      "n_kept": 4326,
+      "basket_ret_pct": 0.5071,
+      "floor_ret_pct": 0.4479,
+      "excess_pct": 0.0592
+    },
+    {
+      "date": "2023-10-31",
+      "signal_date": "2023-10-31",
+      "entry_date": "2023-10-31",
+      "exit_date": "2023-11-01",
+      "n_pool": 5267,
+      "n_kept": 4305,
+      "basket_ret_pct": -0.0287,
+      "floor_ret_pct": -0.1149,
+      "excess_pct": 0.0862
+    },
+    {
+      "date": "2023-11-07",
+      "signal_date": "2023-11-07",
+      "entry_date": "2023-11-07",
+      "exit_date": "2023-11-08",
+      "n_pool": 5265,
+      "n_kept": 4361,
+      "basket_ret_pct": -0.1666,
+      "floor_ret_pct": -0.1878,
+      "excess_pct": 0.0212
+    },
+    {
+      "date": "2023-11-14",
+      "signal_date": "2023-11-14",
+      "entry_date": "2023-11-14",
+      "exit_date": "2023-11-15",
+      "n_pool": 5277,
+      "n_kept": 4348,
+      "basket_ret_pct": 0.4627,
+      "floor_ret_pct": 0.449,
+      "excess_pct": 0.0137
+    },
+    {
+      "date": "2023-11-21",
+      "signal_date": "2023-11-21",
+      "entry_date": "2023-11-21",
+      "exit_date": "2023-11-22",
+      "n_pool": 5255,
+      "n_kept": 4287,
+      "basket_ret_pct": -0.3689,
+      "floor_ret_pct": -0.4292,
+      "excess_pct": 0.0603
+    },
+    {
+      "date": "2023-11-28",
+      "signal_date": "2023-11-28",
+      "entry_date": "2023-11-28",
+      "exit_date": "2023-11-29",
+      "n_pool": 5239,
+      "n_kept": 4316,
+      "basket_ret_pct": -0.155,
+      "floor_ret_pct": -0.1628,
+      "excess_pct": 0.0078
+    },
+    {
+      "date": "2023-12-05",
+      "signal_date": "2023-12-05",
+      "entry_date": "2023-12-05",
+      "exit_date": "2023-12-06",
+      "n_pool": 5202,
+      "n_kept": 4295,
+      "basket_ret_pct": -0.2943,
+      "floor_ret_pct": -0.3495,
+      "excess_pct": 0.0553
+    },
+    {
+      "date": "2023-12-12",
+      "signal_date": "2023-12-12",
+      "entry_date": "2023-12-12",
+      "exit_date": "2023-12-13",
+      "n_pool": 5294,
+      "n_kept": 4358,
+      "basket_ret_pct": -0.2293,
+      "floor_ret_pct": -0.2662,
+      "excess_pct": 0.0369
+    },
+    {
+      "date": "2023-12-19",
+      "signal_date": "2023-12-19",
+      "entry_date": "2023-12-19",
+      "exit_date": "2023-12-20",
+      "n_pool": 5293,
+      "n_kept": 4365,
+      "basket_ret_pct": -0.0388,
+      "floor_ret_pct": -0.0635,
+      "excess_pct": 0.0247
+    },
+    {
+      "date": "2023-12-26",
+      "signal_date": "2023-12-26",
+      "entry_date": "2023-12-26",
+      "exit_date": "2023-12-27",
+      "n_pool": 5291,
+      "n_kept": 4385,
+      "basket_ret_pct": -0.0301,
+      "floor_ret_pct": -0.1448,
+      "excess_pct": 0.1146
+    },
+    {
+      "date": "2024-01-03",
+      "signal_date": "2024-01-03",
+      "entry_date": "2024-01-03",
+      "exit_date": "2024-01-04",
+      "n_pool": 5309,
+      "n_kept": 4347,
+      "basket_ret_pct": -0.2017,
+      "floor_ret_pct": -0.2591,
+      "excess_pct": 0.0574
+    },
+    {
+      "date": "2024-01-10",
+      "signal_date": "2024-01-10",
+      "entry_date": "2024-01-10",
+      "exit_date": "2024-01-11",
+      "n_pool": 5306,
+      "n_kept": 4384,
+      "basket_ret_pct": -0.187,
+      "floor_ret_pct": -0.2704,
+      "excess_pct": 0.0834
+    },
+    {
+      "date": "2024-01-17",
+      "signal_date": "2024-01-17",
+      "entry_date": "2024-01-17",
+      "exit_date": "2024-01-18",
+      "n_pool": 5325,
+      "n_kept": 4428,
+      "basket_ret_pct": -0.6054,
+      "floor_ret_pct": -0.7002,
+      "excess_pct": 0.0948
+    },
+    {
+      "date": "2024-01-24",
+      "signal_date": "2024-01-24",
+      "entry_date": "2024-01-24",
+      "exit_date": "2024-01-25",
+      "n_pool": 5309,
+      "n_kept": 4354,
+      "basket_ret_pct": -0.0605,
+      "floor_ret_pct": -0.1143,
+      "excess_pct": 0.0538
+    },
+    {
+      "date": "2024-01-31",
+      "signal_date": "2024-01-31",
+      "entry_date": "2024-01-31",
+      "exit_date": "2024-02-01",
+      "n_pool": 5292,
+      "n_kept": 4295,
+      "basket_ret_pct": -0.6423,
+      "floor_ret_pct": -0.8111,
+      "excess_pct": 0.1688
+    },
+    {
+      "date": "2024-02-07",
+      "signal_date": "2024-02-07",
+      "entry_date": "2024-02-07",
+      "exit_date": "2024-02-08",
+      "n_pool": 4993,
+      "n_kept": 4025,
+      "basket_ret_pct": -0.0097,
+      "floor_ret_pct": -0.0833,
+      "excess_pct": 0.0736
+    },
+    {
+      "date": "2024-02-22",
+      "signal_date": "2024-02-22",
+      "entry_date": "2024-02-22",
+      "exit_date": "2024-02-23",
+      "n_pool": 5297,
+      "n_kept": 4345,
+      "basket_ret_pct": 0.2088,
+      "floor_ret_pct": 0.2112,
+      "excess_pct": -0.0025
+    },
+    {
+      "date": "2024-02-29",
+      "signal_date": "2024-02-29",
+      "entry_date": "2024-02-29",
+      "exit_date": "2024-03-01",
+      "n_pool": 5148,
+      "n_kept": 4308,
+      "basket_ret_pct": 0.0756,
+      "floor_ret_pct": 0.0837,
+      "excess_pct": -0.0081
+    },
+    {
+      "date": "2024-03-07",
+      "signal_date": "2024-03-07",
+      "entry_date": "2024-03-07",
+      "exit_date": "2024-03-08",
+      "n_pool": 5314,
+      "n_kept": 4318,
+      "basket_ret_pct": -0.0899,
+      "floor_ret_pct": -0.1318,
+      "excess_pct": 0.0419
+    },
+    {
+      "date": "2024-03-14",
+      "signal_date": "2024-03-14",
+      "entry_date": "2024-03-14",
+      "exit_date": "2024-03-15",
+      "n_pool": 5323,
+      "n_kept": 4353,
+      "basket_ret_pct": -0.3784,
+      "floor_ret_pct": -0.4224,
+      "excess_pct": 0.044
+    },
+    {
+      "date": "2024-03-21",
+      "signal_date": "2024-03-21",
+      "entry_date": "2024-03-21",
+      "exit_date": "2024-03-22",
+      "n_pool": 5329,
+      "n_kept": 4368,
+      "basket_ret_pct": -0.3213,
+      "floor_ret_pct": -0.3843,
+      "excess_pct": 0.063
+    },
+    {
+      "date": "2024-03-28",
+      "signal_date": "2024-03-28",
+      "entry_date": "2024-03-28",
+      "exit_date": "2024-03-29",
+      "n_pool": 5295,
+      "n_kept": 4367,
+      "basket_ret_pct": -0.0832,
+      "floor_ret_pct": -0.1396,
+      "excess_pct": 0.0564
+    }
+  ]
+}

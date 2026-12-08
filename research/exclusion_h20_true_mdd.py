@@ -118,29 +118,72 @@ def main(argv=None) -> int:
         kept = [c for c in hi if c not in exc]
         return {c: px[c][sd][1] for c in kept if c in px and sd in px[c]}
 
+    def build_pool_all(sd: str) -> dict[str, float]:
+        """同一高流动档 top-N，但不做排除 —— 作为 floor 对照。"""
+        j = idx[sd]
+        if j == 0:
+            return {}
+        prev = all_dates[j - 1]
+        feats = {}
+        for code, m in px.items():
+            cur, pv = m.get(sd), m.get(prev)
+            if not cur or not pv:
+                continue
+            o, c = cur
+            pc = pv[1]
+            if pc <= 0 or c <= 0:
+                continue
+            on, idr = o / pc - 1, c / o - 1
+            if abs(on) > MAX_JUMP or abs(idr) > MAX_JUMP:
+                continue
+            feats[code] = (on, idr)
+        if len(feats) < 300:
+            return {}
+        tv = turn.get(sd, {})
+        ranked = sorted(feats, key=lambda x: tv.get(x, 0.0))
+        keep = max(1, int(round(len(ranked) * args.high_pct / 100.0)))
+        hi = ranked[len(ranked) - keep:]
+        if args.top_n and len(hi) > args.top_n:
+            hi = hi[-args.top_n:]
+        return {c: px[c][sd][1] for c in hi if c in px and sd in px[c]}
+
     # 逐日净值：**持仓股数固定**的市值记账。
     # 🔴 不能用「日度收益累积」：那等于假设每天免费再平衡（换掉成分权重），
     # 与实际「每 STEP 日调一次仓」不符 —— 实测会算出净值 1.69 / 年化 +19.98%，
     # 而批次口径是 1.148 / +5.06%，多出来的全是日度再平衡的隐含交易。
     # 正确做法：建仓时按当日收盘价定股数，之后股数不动，只按价格重估。
+    # 同时跑两份：kept（策略）与 floor（同池等权，不做排除）—— 用来判断回撤是
+    # 市场带来的还是策略自己放大的。这是「−48% 到底该不该算策略的锅」的直接答案。
     slots: list[dict | None] = [None] * N_SLOTS
+    fslots: list[dict | None] = [None] * N_SLOTS
     weight = 1.0 / N_SLOTS
-    cash = 1.0                   # 未投入现金
+    cash = 1.0                   # 未投入现金（kept）
+    fcash = 1.0                  # 未投入现金（floor）
     nav_series: list[tuple[str, float]] = []
+    fnav_series: list[tuple[str, float]] = []
     phase_base = idx[all_dates[0]]
 
     for di, d in enumerate(all_dates):
-        # 1) 到期槽位：按当日价卖出，扣往返成本，转回现金
+        # 1) 到期槽位：按当日价卖出，扣往返成本，转回现金（kept 与 floor 同步）
+        # 🔴 缺数据日回退到最后已知价（缺失日按 0 估值会把 NAV 砸塌 ——
+        # 2026-12-04 runner 残缺日实测 −99.97% 假回撤）。停牌/缺数≠归零。
         for si in range(N_SLOTS):
             sl = slots[si]
             if sl and di >= sl["expire"]:
                 proceeds = 0.0
                 for c, sh in sl["shares"].items():
                     cur = px[c].get(d)
-                    if cur:
-                        proceeds += sh * cur[1]
+                    proceeds += sh * (cur[1] if cur else sl["last"][c])
                 cash += proceeds * (1 - args.cost)
                 slots[si] = None
+            fs = fslots[si]
+            if fs and di >= fs["expire"]:
+                fpro = 0.0
+                for c, sh in fs["shares"].items():
+                    cur = px[c].get(d)
+                    fpro += sh * (cur[1] if cur else fs["last"][c])
+                fcash += fpro * (1 - args.cost)
+                fslots[si] = None
 
         # 2) 建新仓：额度 = 当前**总资产**的 25%（不是固定的 0.25）。
         # 🔴 用固定 0.25 会在净值<1 时隐含加杠杆、净值>1 时隐含减仓，
@@ -151,8 +194,7 @@ def main(argv=None) -> int:
                 if sl0:
                     for c0, sh0 in sl0["shares"].items():
                         cur0 = px[c0].get(d)
-                        if cur0:
-                            total_now += sh0 * cur0[1]
+                        total_now += sh0 * (cur0[1] if cur0 else sl0["last"][c0])
             budget = min(cash, weight * total_now)
             for si in range(N_SLOTS):
                 if slots[si] is None and budget > 0:
@@ -161,20 +203,47 @@ def main(argv=None) -> int:
                         per = budget / len(pool)
                         shares = {c: per / pr for c, pr in pool.items() if pr > 0}
                         if shares:
-                            slots[si] = {"shares": shares, "expire": di + H}
+                            slots[si] = {"shares": shares, "expire": di + H,
+                                     "last": {c: px[c][d][1] for c in shares}}
                             cash -= per * len(shares)
+                    # floor：同池全部票等权（不剔除）
+                    fpool = build_pool_all(d)
+                    if fpool:
+                        ftot = fcash
+                        for fs0 in fslots:
+                            if fs0:
+                                for c0, sh0 in fs0["shares"].items():
+                                    cur0 = px[c0].get(d)
+                                    ftot += sh0 * (cur0[1] if cur0 else fs0["last"][c0])
+                        fbudget = min(fcash, weight * ftot)
+                        if fbudget > 0:
+                            fper = fbudget / len(fpool)
+                            fsh = {c: fper / pr for c, pr in fpool.items() if pr > 0}
+                            if fsh:
+                                fslots[si] = {"shares": fsh, "expire": di + H,
+                                              "last": {c: px[c][d][1] for c in fsh}}
+                                fcash -= fper * len(fsh)
                     break
 
         # 3) 每日重估（股数固定，不看权重漂移）
+        # 🔴 缺数据日回退最后已知价（同到期结算口径）；停牌/缺数≠归零
         mtm = cash
         for sl in slots:
             if not sl:
                 continue
             for c, sh in sl["shares"].items():
                 cur = px[c].get(d)
-                if cur:
-                    mtm += sh * cur[1]
+                mtm += sh * (cur[1] if cur else sl["last"][c])
         nav_series.append((d, mtm))
+
+        fmtm = fcash
+        for fs in fslots:
+            if not fs:
+                continue
+            for c, sh in fs["shares"].items():
+                cur = px[c].get(d)
+                fmtm += sh * (cur[1] if cur else fs["last"][c])
+        fnav_series.append((d, fmtm))
 
     if not nav_series:
         print("无数据", file=sys.stderr)
@@ -194,12 +263,47 @@ def main(argv=None) -> int:
     years = len(nav_series) / 252
     cagr = (last / first) ** (1 / years) - 1 if years > 0 and last > 0 else 0.0
 
+    fpeak = fnav_series[0][1]
+    fmdd = 0.0
+    for _d, v in fnav_series:
+        fpeak = max(fpeak, v)
+        fmdd = min(fmdd, v / fpeak - 1)
+    f_first, f_last = fnav_series[0][1], fnav_series[-1][1]
+    f_cagr = (f_last / f_first) ** (1 / years) - 1 if years > 0 and f_last > 0 else 0.0
+
     print("=== 逐日重估（真实回撤）===")
     print(f"  交易日数: {len(nav_series)}（{nav_series[0][0]} ~ {nav_series[-1][0]}）")
     print(f"  净值: {first:.4f} → {last:.4f}")
     print(f"  年化: {cagr*100:+.2f}%")
     print(f"  🔴 真实最大回撤: {mdd*100:.2f}%（谷底 {mdd_date}）")
+    print(f"  floor（同池等权不做排除）: 净值 {f_first:.4f} → {f_last:.4f}  "
+          f"年化 {f_cagr*100:+.2f}%  真实 MDD {fmdd*100:.2f}%")
     print("  注：批次结算口径此前报 −31.87%，两者差异 = 持仓中途波动。")
+
+    # 逐年分解：剔除的 α 在哪些年份兑现（危机防御型假设的直接检验）
+    # 逐年净值对（kept, floor）年末值
+    yk: dict[str, float] = {}
+    yf: dict[str, float] = {}
+    for (d, v) in nav_series:
+        yk[d[:4]] = v
+    for (d, v) in fnav_series:
+        yf[d[:4]] = v
+    print("\n  逐年（kept 年末净值 / floor 年末净值 / 剔除贡献）：")
+    prev_k, prev_f = 1.0, 1.0
+    rows_y = []
+    for y in sorted(set(list(yk)) & set(list(yf))):
+        rk = yk[y] / prev_k - 1
+        rf = yf[y] / prev_f - 1
+        prev_k, prev_f = yk[y], yf[y]
+        rows_y.append((y, rk, rf, rk - rf))
+        print(f"    {y}: kept {rk*100:+6.2f}%  floor {rf*100:+6.2f}%  "
+              f"α {((rk-rf)*100):+5.2f}pp")
+    n_pos = sum(1 for _, _, _, a in rows_y if a > 0)
+    print(f"    ⇒ {n_pos}/{len(rows_y)} 年剔除为正；危机年（2015/2018/2024）"
+          f"α: " + ", ".join(f"{y} {a*100:+.2f}pp" for y, _, _, a in rows_y
+                            if y in ("2015", "2018", "2024")))
+    print(f"  ⇒ 回撤归因：策略 {mdd*100:.2f}% vs floor {fmdd*100:.2f}% "
+          f"（差 {(mdd-fmdd)*100:+.2f}pp；接近 0 说明回撤是市场带来的，不是策略放大的）")
 
     summary = {
         "probe": "exclusion_h20_true_mdd",
@@ -212,6 +316,10 @@ def main(argv=None) -> int:
         "true_mdd_pct": round(mdd * 100, 2),
         "mdd_trough_date": mdd_date,
         "batch_settled_mdd_pct": -31.87,
+        "floor_nav_last": round(f_last, 4),
+        "floor_cagr_pct": round(f_cagr * 100, 2),
+        "floor_true_mdd_pct": round(fmdd * 100, 2),
+        "mdd_attribution_pp": round((mdd - fmdd) * 100, 2),
     }
     out = Path(args.out) if args.out else HERE / "out_h20_true_mdd.json"
     out.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

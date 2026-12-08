@@ -1,0 +1,40 @@
+{
+  "probe": "exclusion_h10_liquidity_walkforward",
+  "tier": "high",
+  "top_n": 500,
+  "high_pct": 33.3,
+  "step": 5,
+  "horizon": 10,
+  "window": "20230910~20260909",
+  "n_windows": 17,
+  "n_rebal": 102,
+  "mean_excess_pct": 0.3036,
+  "median_excess_pct": 0.3323,
+  "ratio": 0.91,
+  "t": 5.98,
+  "annual_excess_pct": 7.65,
+  "pass": true,
+  "beta_attribution": {
+    "beta": 0.973,
+    "alpha_pct": 0.3128,
+    "t_alpha": 6.6,
+    "alpha_annual_pct": 7.88,
+    "pick_mean_pct": 0.6424,
+    "floor_mean_pct": 0.3387,
+    "verdict": "ALPHA"
+  },
+  "yearly": {
+    "2024": {
+      "n": 42,
+      "mean_pct": 0.3299
+    },
+    "2025": {
+      "n": 48,
+      "mean_pct": 0.2632
+    },
+    "2026": {
+      "n": 12,
+      "mean_pct": 0.3735
+    }
+  }
+}

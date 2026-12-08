@@ -60,7 +60,7 @@ def _fmt_date(raw: str) -> str:
 
 
 def daily_track(db_path: str, date_str: str, tier: str = "all",
-                top_n: int = 0) -> dict | None:
+                top_n: int = 0, no_exclude: bool = False) -> dict | None:
     """记录一个调仓期：T 日信号 → T 日收盘买 → T+H 收盘卖（close-to-close）。
 
     tier: all / low / mid / high（按 T 日成交额三分位；规则只用当日截面，无未来数据）
@@ -133,6 +133,12 @@ def daily_track(db_path: str, date_str: str, tier: str = "all",
             conn.close()
             return None
 
+    # 纯选桶模式：跳过剔除，直接全留
+    if no_exclude:
+        pool = list(stock_data)
+        if top_n and len(pool) > top_n:
+            pool = pool[: top_n]
+        stock_data = {c: stock_data[c] for c in pool}
     # 持仓宽度截断：按成交额降序保留前 top_n（只是截断，不是按打分选优）
     # 🔴 1777 只等权不可执行（每次 1777 笔单）。N=500 的 OOS t=5.98 / 年化 +15.30%
     # 反而优于全档（t=5.86 / +11.10%）—— 见验证报告 2.9 节。
@@ -204,6 +210,7 @@ def daily_track(db_path: str, date_str: str, tier: str = "all",
         "exit_date": _fmt_date(sell_date),  # T+H 日收盘卖出
         "tier": tier,
         "top_n": top_n or None,
+        "no_exclude": no_exclude,
         "horizon": H,
         "n_pool": n,
         "n_kept": len(kept),
@@ -216,32 +223,48 @@ def daily_track(db_path: str, date_str: str, tier: str = "all",
 def summary(records: list[dict]) -> dict:
     if not records:
         return {"error": "no records"}
+    baskets = [r["basket_ret_pct"] for r in records]
     excesses = [r["excess_pct"] for r in records]
     n = len(excesses)
-    mean = sum(excesses) / n
+    mean_basket = sum(baskets) / n
+    mean_excess = sum(excesses) / n
+
+    # 绝对收益（B 篮子）—— beta 策略的核心指标
     if n < 2:
         return {
             "n_records": n,
-            "mean_excess_pct": round(mean, 4),
+            "mean_basket_pct": round(mean_basket, 4),
+            "annual_basket_pct": round(mean_basket * 252 / H, 2),
+            "mean_excess_pct": round(mean_excess, 4),
             "t": None,
-            "annual_excess_pct": round(mean * 252 / H, 2),
+            "annual_excess_pct": round(mean_excess * 252 / H, 2),
             "verdict": "INSUFFICIENT",
         }
-    std = math.sqrt(sum((x - mean) ** 2 for x in excesses) / (n - 1))
-    t = mean / (std / math.sqrt(n)) if std > 1e-9 else None
-    annual = mean * (252 / H)  # 🔴 重叠持仓：年化除 H
-    ratio = abs(mean / sorted(excesses)[n // 2]) if sorted(excesses)[n // 2] != 0 else float("inf")
+    std_basket = math.sqrt(sum((x - mean_basket) ** 2 for x in baskets) / (n - 1))
+    t_basket = mean_basket / (std_basket / math.sqrt(n)) if std_basket > 1e-9 else None
+    annual_basket = mean_basket * (252 / H)  # 🔴 重叠持仓：年化除 H
+
+    std_excess = math.sqrt(sum((x - mean_excess) ** 2 for x in excesses) / (n - 1))
+    t = mean_excess / (std_excess / math.sqrt(n)) if std_excess > 1e-9 else None
+    annual = mean_excess * (252 / H)  # 🔴 重叠持仓：年化除 H
+    ratio = abs(mean_excess / sorted(excesses)[n // 2]) if sorted(excesses)[n // 2] != 0 else float("inf")
 
     return {
         "n_records": n,
-        "mean_excess_pct": round(mean, 4),
-        "std_excess_pct": round(std, 4),
+        # 绝对收益（B 篮子）
+        "mean_basket_pct": round(mean_basket, 4),
+        "std_basket_pct": round(std_basket, 4),
+        "t_basket": round(t_basket, 2) if t_basket else None,
+        "annual_basket_pct": round(annual_basket, 2),
+        # 超额
+        "mean_excess_pct": round(mean_excess, 4),
+        "std_excess_pct": round(std_excess, 4),
         "t": round(t, 2) if t else None,
         "annual_excess_pct": round(annual, 2),
         "mean_median_ratio": round(ratio, 2),
         "first_date": records[0]["date"],
         "last_date": records[-1]["date"],
-        "verdict": "ALPHA" if (mean > 0 and t is not None and t >= 2.0 and ratio <= 1.5) else "INSUFFICIENT",
+        "verdict": "ALPHA" if (mean_excess > 0 and t is not None and t >= 2.0 and ratio <= 1.5) else "INSUFFICIENT",
     }
 
 
@@ -256,6 +279,10 @@ def main(argv=None) -> int:
     ap.add_argument("--horizon", type=int, default=10,
                     help="持有期。净值回测显示 H=20 是唯一完整三年为正的形态"
                          "（+5.06%/年 vs H=10 的 -2.02%），且对成本不敏感")
+    ap.add_argument("--no-exclude", action="store_true",
+                    help="只按 --tier 选桶，不剔除隔夜最差/日内最强。"
+                         "低流动性方向用：17 年回测显示纯选桶（low tier）年化 +20.9%，"
+                         "加剔除反而引入追高偏差")
     ap.add_argument("--top-n", type=int, default=0,
                     help="持仓宽度上限（按成交额降序截断）。500 是 OOS 验证过的最优点")
     ap.add_argument("--tier", default="all", choices=["all", "low", "mid", "high"],
@@ -302,7 +329,7 @@ def main(argv=None) -> int:
             d_str = _fmt_date(d)
             if d_str in existing_dates:
                 continue
-            rec = daily_track(db_path, d_str, args.tier, args.top_n)
+            rec = daily_track(db_path, d_str, args.tier, args.top_n, args.no_exclude)
             if rec:
                 new_records.append(rec)
                 print(f"  {d_str}: basket={rec['basket_ret_pct']:+.4f}%  "
@@ -347,7 +374,7 @@ def main(argv=None) -> int:
             return 2
         print(f"DB 最新可记录: {date_str}（T），T+H={_fmt_date(future[0][0])}")
 
-    rec = daily_track(db_path, date_str, args.tier, args.top_n)
+    rec = daily_track(db_path, date_str, args.tier, args.top_n, args.no_exclude)
     if rec is None:
         print(f"无法记录 {date_str}（数据不足或池子太小）", file=sys.stderr)
         return 1
@@ -364,8 +391,9 @@ def main(argv=None) -> int:
           f"(n_kept={rec['n_kept']}/{rec['n_pool']})")
 
     s = summary(ledger["records"])
-    print(f"累积: n={s['n_records']}, mean={s['mean_excess_pct']:+.4f}%, "
-          f"t={s['t']}, 年化={s['annual_excess_pct']:+.2f}%")
+    print(f"累积: n={s['n_records']}, basket={s.get('mean_basket_pct', 0):+.4f}%/"
+          f"年化{s.get('annual_basket_pct', 0):+.2f}%/t={s.get('t_basket')}, "
+          f"excess={s.get('mean_excess_pct', 0):+.4f}%/t={s.get('t')}")
     return 0
 
 

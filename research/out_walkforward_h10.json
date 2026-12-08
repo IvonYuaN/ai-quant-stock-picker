@@ -1,0 +1,135 @@
+{
+  "probe": "exclusion_walkforward_h10",
+  "step": 5,
+  "horizon": 10,
+  "window": "20230910~20260909",
+  "n_periods": 17,
+  "n_rebal": 102,
+  "mean_excess_pct": 0.1394,
+  "median_excess_pct": 0.1461,
+  "ratio": 0.95,
+  "t": 4.13,
+  "annual_excess_pct": 7.03,
+  "pass": true,
+  "yearly": {
+    "2024": {
+      "n": 42,
+      "mean_pct": 0.1463,
+      "t": 2.26
+    },
+    "2025": {
+      "n": 48,
+      "mean_pct": 0.1609,
+      "t": 4.19
+    },
+    "2026": {
+      "n": 12,
+      "mean_pct": 0.0292,
+      "t": 0.34
+    }
+  },
+  "period_details": [
+    {
+      "test_start": "20240328",
+      "test_end": "20240516",
+      "n_rebal": 6,
+      "mean_excess": 0.005838098650652674
+    },
+    {
+      "test_start": "20240516",
+      "test_end": "20240628",
+      "n_rebal": 6,
+      "mean_excess": 0.0028470247447824355
+    },
+    {
+      "test_start": "20240628",
+      "test_end": "20240809",
+      "n_rebal": 6,
+      "mean_excess": 0.0018611484762096654
+    },
+    {
+      "test_start": "20240809",
+      "test_end": "20240924",
+      "n_rebal": 6,
+      "mean_excess": -9.541623769300049e-05
+    },
+    {
+      "test_start": "20240924",
+      "test_end": "20241112",
+      "n_rebal": 6,
+      "mean_excess": -0.003381155111958411
+    },
+    {
+      "test_start": "20241112",
+      "test_end": "20241224",
+      "n_rebal": 6,
+      "mean_excess": 0.0028252996927367797
+    },
+    {
+      "test_start": "20241224",
+      "test_end": "20250213",
+      "n_rebal": 6,
+      "mean_excess": 0.00034767434049584687
+    },
+    {
+      "test_start": "20250213",
+      "test_end": "20250327",
+      "n_rebal": 6,
+      "mean_excess": 0.003932949176683145
+    },
+    {
+      "test_start": "20250327",
+      "test_end": "20250514",
+      "n_rebal": 6,
+      "mean_excess": 0.0009088657103363094
+    },
+    {
+      "test_start": "20250514",
+      "test_end": "20250626",
+      "n_rebal": 6,
+      "mean_excess": 0.002006685570557231
+    },
+    {
+      "test_start": "20250626",
+      "test_end": "20250807",
+      "n_rebal": 6,
+      "mean_excess": 0.0010425901588877729
+    },
+    {
+      "test_start": "20250807",
+      "test_end": "20250918",
+      "n_rebal": 6,
+      "mean_excess": 0.0005200274131532071
+    },
+    {
+      "test_start": "20250918",
+      "test_end": "20251107",
+      "n_rebal": 6,
+      "mean_excess": 0.0024639894734256457
+    },
+    {
+      "test_start": "20251107",
+      "test_end": "20251219",
+      "n_rebal": 6,
+      "mean_excess": 0.0009905705526634257
+    },
+    {
+      "test_start": "20251219",
+      "test_end": "20260203",
+      "n_rebal": 6,
+      "mean_excess": 0.0010100041054298887
+    },
+    {
+      "test_start": "20260203",
+      "test_end": "20260325",
+      "n_rebal": 6,
+      "mean_excess": 0.0010874801616162658
+    },
+    {
+      "test_start": "20260325",
+      "test_end": "20260512",
+      "n_rebal": 6,
+      "mean_excess": -0.0005041464895308359
+    }
+  ]
+}

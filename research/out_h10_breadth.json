@@ -1,0 +1,58 @@
+{
+  "probe": "exclusion_h10_breadth",
+  "step": 5,
+  "horizon": 10,
+  "high_pct": 33.3,
+  "window": "20230910~20260909",
+  "breadths": {
+    "50": {
+      "n_holdings": 50,
+      "n_periods": 715,
+      "mean_excess_pct": 0.2805,
+      "t": 6.44,
+      "annual_excess_pct": 7.07,
+      "pass": true
+    },
+    "100": {
+      "n_holdings": 100,
+      "n_periods": 715,
+      "mean_excess_pct": 0.266,
+      "t": 7.81,
+      "annual_excess_pct": 6.7,
+      "pass": true
+    },
+    "200": {
+      "n_holdings": 200,
+      "n_periods": 715,
+      "mean_excess_pct": 0.2743,
+      "t": 9.59,
+      "annual_excess_pct": 6.91,
+      "pass": true
+    },
+    "500": {
+      "n_holdings": 500,
+      "n_periods": 715,
+      "mean_excess_pct": 0.2698,
+      "t": 11.75,
+      "annual_excess_pct": 6.8,
+      "pass": true
+    },
+    "1000": {
+      "n_holdings": 1000,
+      "n_periods": 715,
+      "mean_excess_pct": 0.2349,
+      "t": 12.04,
+      "annual_excess_pct": 5.92,
+      "pass": true
+    },
+    "0": {
+      "n_holdings": "all",
+      "n_periods": 715,
+      "mean_excess_pct": 0.1946,
+      "t": 12.02,
+      "annual_excess_pct": 4.9,
+      "pass": true
+    }
+  },
+  "note": "截断按成交额降序（流动性最好的 N 只），不是按打分选优 —— 与 highfreq_exclusion_probe 的 TOP_N（打分选前 N）不是同一件事"
+}

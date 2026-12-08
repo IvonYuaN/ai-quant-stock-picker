@@ -1,0 +1,16 @@
+{
+  "probe": "exclusion_h10_placebo",
+  "step": 5,
+  "horizon": 10,
+  "window": "20230910~20260909",
+  "n_signal_days": 128,
+  "signal_mean_pct": 0.1171,
+  "signal_t": 3.74,
+  "n_placebo": 50,
+  "placebo_t_mean": -0.14,
+  "placebo_t_std": 1.14,
+  "placebo_t_min": -2.83,
+  "placebo_t_max": 2.73,
+  "p_value": 0.0196,
+  "verdict": "ALPHA"
+}
