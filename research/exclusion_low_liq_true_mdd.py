@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sqlite3
 import sys
 from collections import defaultdict
@@ -205,8 +204,8 @@ def main(argv=None) -> int:
     px, turn, all_dates = load_series(db_path, args.start, args.end)
     print(f"库 {len(px)} 只 | {all_dates[0]} ~ {all_dates[-1]}（{len(all_dates)} 日）"
           f" | H={H} STEP={STEP} 槽位={N_SLOTS} 成本={args.cost*100:.2f}% | 桶={args.bucket}")
-    print(f"口径: 逐日重估（股数固定）| 纯选桶无排除 | floor=全市场等权 | "
-          f"退市=最后已知价（幸存者偏差）")
+    print("口径: 逐日重估（股数固定）| 纯选桶无排除 | floor=全市场等权 | "
+          "退市=最后已知价（幸存者偏差）")
 
     nav_series, mnav_series = run_nav(all_dates, px, turn, args, bucket=args.bucket)
     if not nav_series:
@@ -227,8 +226,6 @@ def main(argv=None) -> int:
     print(f"  ⇒ 回撤归因: 策略 {mdd*100:.2f}% vs floor {fmdd*100:.2f}% "
           f"（差 {(mdd-fmdd)*100:+.2f}pp）")
 
-    # 风险收益比：回撤修复年数
-    repair_years = (-mdd * 100 and abs(mdd) > 0) and (math.exp(-math.log(1 + mdd)) / (cagr if cagr > 0 else 0.01)) or None
     if cagr > 0 and mdd < 0:
         needed = (1 / (1 + mdd) - 1) * 100
         print(f"  ⇒ 回撤修复: 需涨 {needed:.1f}% 才回本，按 {cagr*100:+.2f}%/年 ≈ "

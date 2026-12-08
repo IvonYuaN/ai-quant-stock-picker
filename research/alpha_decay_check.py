@@ -8,7 +8,6 @@
 
 用法：python _alpha_decay_check.py
 """
-import json
 import math
 import sys
 from pathlib import Path
@@ -57,7 +56,7 @@ def main() -> int:
     # Mann-Whitney 符号秩替代（分布稳健）：先看符号
     pos_post = sum(1 for x in post if x > 0)
 
-    print(f"=== α 存活检验（H=20 非重叠）===")
+    print("=== α 存活检验（H=20 非重叠）===")
     print(f"  2010-2019: n={n1}, mean={m1:+.4f}%/期 (95%CI [{lo1:+.4f},{hi1:+.4f}]), t={t1:.2f}")
     print(f"  2020-2026: n={n2}, mean={m2:+.4f}%/期 (95%CI [{lo2:+.4f},{hi2:+.4f}]), t={t2:.2f}")
     print(f"  差值(post-pre): {diff:+.4f}%/期, Welch t={welch_t:.2f}")
