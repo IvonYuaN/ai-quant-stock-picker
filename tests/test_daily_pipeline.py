@@ -1805,6 +1805,7 @@ def test_run_pipeline_excludes_intraday_sub_strategies(monkeypatch) -> None:
         "虚拟盘同步",
         "因子IC回流",
         "影子账户回流",
+        "推送健康回流",
         "收盘复盘",
         "自适应学习",
         "策略自进化",
