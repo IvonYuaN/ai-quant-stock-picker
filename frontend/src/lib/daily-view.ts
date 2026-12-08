@@ -33,8 +33,10 @@ import {
   gatePresentation,
   isCurrentEmptyObservation,
   latestReviewDate,
+  messageSourceState,
   messageSourceUrl,
   snapshotConclusion,
+  type MessageSourceState,
 } from "./research-view";
 import { asArray, asRecord, asString } from "./safe";
 import { gateReasonLabel, strategyListLabel } from "./display-labels";
@@ -194,6 +196,10 @@ export interface DailyView {
 
   candidates: readonly CandidateRow[];
   messages: readonly MessageRow[];
+  /** 消息来源原始状态（后端 `message_status`），空态与来源行共用。 */
+  messageSourceStatus: string;
+  /** 三档判读：healthy / historical / failed / unknown —— 见 research-view。 */
+  messageSourceState: MessageSourceState;
   debates: readonly AqspAgentResult[];
   sections: readonly SectionView[];
 
@@ -487,6 +493,7 @@ export function parameterSnapshotView(snapshot: AqspSnapshot): ToneView {
 export function buildDailyView(snapshot: AqspSnapshot): DailyView {
   const candidates = buildCandidateRows(snapshot);
   const messages = buildMessageRows(snapshot.messages);
+  const messageSource = messageSourceState(snapshot.message_status);
   const chain = snapshot.research_chain ?? null;
   const readyCount = candidates.filter((row) => row.ready).length;
   const total = candidates.length;
@@ -544,16 +551,38 @@ export function buildDailyView(snapshot: AqspSnapshot): DailyView {
           : null,
     },
     messages: {
-      count: `${messages.length} 条`,
+      // 🔴 消息源失败时计数不能报成「0 条」—— 0 会被读成「跑过了、确实没有」。
+      count:
+        messages.length === 0 && messageSource === "failed"
+          ? "条数未知"
+          : `${messages.length} 条`,
       empty:
         messages.length === 0
-          ? {
-              title: "当天未形成可引用消息证据",
-              detail:
-                snapshot.market_context?.summary_lines?.[0] ||
-                snapshot.message_status ||
-                "消息产物未提供可展示事件。",
-            }
+          ? messageSource === "failed"
+            ? {
+                title: `消息来源未取到 · ${snapshot.message_status}`,
+                detail:
+                  "这不是「今天确实没有可引用消息」，而是消息雷达本身没产出/没取到。" +
+                  "空态不代表当日无事件，先修消息刷新再看。",
+              }
+            : messageSource === "historical"
+              ? {
+                  title: `旧消息已排除 · ${snapshot.message_status}`,
+                  detail: "产物里的消息不属于当日，已按短线窗口剔除；这不代表当日没有消息。",
+                }
+              : messageSource === "unknown"
+                ? {
+                    title: "消息来源状态未记录",
+                    detail:
+                      "产物没有记录消息来源状态，无法区分「确实为空」与「没取到」；按未知处理。",
+                  }
+                : {
+                    title: "当天未形成可引用消息证据",
+                    detail:
+                      snapshot.market_context?.summary_lines?.[0] ||
+                      snapshot.message_status ||
+                      "消息产物未提供可展示事件。",
+                  }
           : null,
     },
     discussion: {
@@ -587,6 +616,8 @@ export function buildDailyView(snapshot: AqspSnapshot): DailyView {
     chainDetail,
     candidates,
     messages,
+    messageSourceStatus: snapshot.message_status,
+    messageSourceState: messageSource,
     debates: snapshot.debates,
     sections,
     hasLiveContent: total > 0 || messages.length > 0 || snapshot.debates.length > 0,

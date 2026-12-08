@@ -24,6 +24,49 @@ export function snapshotConclusion(snapshot: AqspSnapshot): string {
   ) || snapshot.summaries[0] || "";
 }
 
+/**
+ * 消息来源状态判读：区分「确实没有高影响消息」与「消息源本身没取到/没产出」。
+ *
+ * 生产者（`scripts/analysis/write_home_snapshot.py::_parse_news_report_payload`）
+ * 会把失败态写进 `message_status`，取值集合是：可用 / 部分可用 / 无数据 /
+ * 超时 / 失败 / 未产出 / 历史消息已排除 / 旧消息已排除 / 无可用消息 /
+ * 无高影响消息 / 来源失败 / 旧缓存已排除 / 不认识的透传值。
+ *
+ * 🔴 2026-12-08（M30）：`message_status` 此前只作为空态里的补充说明出现，
+ * 有消息时完全不展示；`messages.length === 0` 时又无条件印「当天未形成可引用
+ * 消息证据」。于是「消息源超时/失败/根本没跑」被读成「今天确实没有值得引用的
+ * 消息」—— 与 #716 催化报告同构。这里把判读收敛成一处，供空态、计数、
+ * 有消息时的来源行共用。
+ */
+const MESSAGE_SOURCE_HEALTHY = new Set([
+  "ok",
+  "available",
+  "可用",
+  "部分可用",
+  "partial",
+  "empty",
+  "no_high_impact",
+  "无数据",
+  "无高影响消息",
+  // 生产者 `_EVENT_STATUS_LABELS.no_valid_news` = 「无可用消息」：源确实返回了，
+  // 只是没有一条满足当日短线窗口 —— 这是"确实为空"，不是取数失败。
+  "无可用消息",
+]);
+
+const MESSAGE_SOURCE_HISTORICAL = new Set(["历史消息已排除", "旧消息已排除"]);
+
+/** 未知取值既不算健康也不算失败，单独一档，避免把「不认识」说成「确实为空」。 */
+export type MessageSourceState = "healthy" | "historical" | "failed" | "unknown";
+
+export function messageSourceState(status: string | undefined | null): MessageSourceState {
+  const text = (status ?? "").trim();
+  if (!text) return "unknown";
+  if (MESSAGE_SOURCE_HEALTHY.has(text)) return "healthy";
+  if (MESSAGE_SOURCE_HISTORICAL.has(text)) return "historical";
+  if (text.includes("可用") && !text.includes("无")) return "healthy";
+  return "failed";
+}
+
 export function isCurrentEmptyObservation(snapshot: AqspSnapshot): boolean {
   return Boolean(
     snapshot.meta?.historical === false &&

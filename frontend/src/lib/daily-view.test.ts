@@ -187,6 +187,39 @@ const variantSuiteFixture = {
 
 const view = buildDailyView(dailyViewFixture);
 
+// M30：消息源失败时，空态与计数不得把「没取到」说成「确实为空」。
+const failedMessageFixture = buildDailyView({
+  ...dailyViewFixture,
+  messages: [],
+  message_status: "超时",
+});
+const healthyEmptyMessageFixture = buildDailyView({
+  ...dailyViewFixture,
+  messages: [],
+  message_status: "无高影响消息",
+});
+const historicalMessageFixture = buildDailyView({
+  ...dailyViewFixture,
+  messages: [],
+  message_status: "历史消息已排除",
+});
+const partialMessageFixture = buildDailyView({ ...dailyViewFixture, message_status: "部分可用" });
+
+export const failedMessageSourceIsNotReportedAsEmpty = {
+  countIsUnknownNotZero: failedMessageFixture.sections.find((s) => s.id === "messages")?.count === "条数未知",
+  emptyTitleNamesTheFailure:
+    failedMessageFixture.sections.find((s) => s.id === "messages")?.empty?.title.includes("消息来源未取到") === true,
+  emptyDetailDeniesEmptyClaim:
+    failedMessageFixture.sections.find((s) => s.id === "messages")?.empty?.detail.includes("不是「今天确实没有可引用消息」") === true,
+  stateIsFailed: failedMessageFixture.messageSourceState === "failed",
+  healthyEmptyKeepsZeroCount: healthyEmptyMessageFixture.sections.find((s) => s.id === "messages")?.count === "0 条",
+  healthyEmptyKeepsOriginalTitle:
+    healthyEmptyMessageFixture.sections.find((s) => s.id === "messages")?.empty?.title === "当天未形成可引用消息证据",
+  historicalEmptySaysExcluded:
+    historicalMessageFixture.sections.find((s) => s.id === "messages")?.empty?.title.includes("旧消息已排除") === true,
+  partialSourceIsExposed: partialMessageFixture.messageSourceState === "healthy" && partialMessageFixture.messageSourceStatus === "部分可用",
+};
+
 export const dailyViewContract = {
   /* ---- 门禁口径：全站唯一来源，信息缺失不得被当成"放行" ---- */
   gateMissingIsNeutralNotReady: gateView(undefined).tone === "neutral",
