@@ -118,7 +118,13 @@ Env knobs:
                              false deletes it.
   AQSP_FRONTEND_DIST_SOURCE
                              target-host path to a prebuilt frontend/dist;
-                             requires --skip-frontend-build.
+                             requires --skip-frontend-build. The directory MUST
+                             contain `.aqsp-dist-manifest` (written by
+                             scripts/deploy/build_frontend_dist.sh) whose `ref`
+                             equals the commit being deployed; a bare dist with
+                             only a SHA256 is rejected, because the hash proves
+                             the bytes did not change but not which commit
+                             produced them (#710).
   AQSP_FRONTEND_DIST_SHA256 SHA-256 of frontend/dist/index.html; required with
                              AQSP_FRONTEND_DIST_SOURCE for artifact identity.
 
@@ -409,6 +415,34 @@ inherit_frontend_artifacts() {
     cp -a "$src/frontend/dist" "$new_release/frontend/"
 }
 
+# 预构建制品的**来源**校验（#710）。
+#
+# `--frontend-dist-sha256` 只证明「上传的 index.html 与操作者给的哈希一致」，它证明
+# 不了这个哈希属于哪个 commit：拿 A 版本构建的 dist 配 B 版本的 `--ref` 发布，哈希
+# 校验照样全过，线上跑的却是另一套前端。
+#
+# 2026-12-08 实测到了这个盲区 —— 要确认 /tmp/aqsp-dist-deploy 真的出自 668532a2，
+# 只能人工去 bundle 里 grep 只有那个 commit 才有的文案。那是猜，不是校验。
+#
+# `scripts/deploy/build_frontend_dist.sh` 在构建时把 ref 写进
+# `$SOURCE/.aqsp-dist-manifest`；这里要求它与本次解析出的 commit 逐字相等。
+# 缺清单即失败（fail-closed）：宁可发布不了，也不要发布一个来源不明的制品。
+verify_prebuilt_frontend_provenance() {
+    local source="$1" actual_sha="$2" manifest m_ref m_sha commit
+    manifest="$source/.aqsp-dist-manifest"
+    [ -f "$manifest" ] || fail "prebuilt frontend provenance manifest missing: $manifest (build with scripts/deploy/build_frontend_dist.sh)"
+    m_ref="$(sed -n 's/^ref=//p' "$manifest" | head -1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    m_sha="$(sed -n 's/^index_sha256=//p' "$manifest" | head -1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    commit="${COMMIT:-}"
+    [ -n "$commit" ] || fail "cannot verify prebuilt frontend provenance: deploy commit is unresolved"
+    if [[ ! "$m_ref" =~ ^[0-9a-f]{40}$ ]]; then
+        fail "prebuilt frontend manifest has no usable ref (expected 40 hex chars): $manifest"
+    fi
+    [ "$m_ref" = "$commit" ] || fail "prebuilt frontend was built from $m_ref but this deploy targets $commit; rebuild with build_frontend_dist.sh at the target commit"
+    [ "$m_sha" = "$actual_sha" ] || fail "prebuilt frontend manifest index_sha256=$m_sha disagrees with index.html=$actual_sha"
+    log "prebuilt frontend provenance ok: ref=$m_ref"
+}
+
 install_prebuilt_frontend_dist() {
     local root="$1" source="$FRONTEND_DIST_SOURCE" expected actual
     [ -n "$source" ] || return 0
@@ -426,9 +460,13 @@ install_prebuilt_frontend_dist() {
         actual="$(shasum -a 256 "$source/index.html" | awk '{print tolower($1)}')"
     fi
     [ "$actual" = "$expected" ] || fail "prebuilt frontend SHA256 mismatch: expected=$expected actual=$actual"
+    verify_prebuilt_frontend_provenance "$source" "$actual"
     [ -d "$root/frontend/node_modules" ] || fail "prebuilt frontend requires inherited frontend/node_modules"
     rm -rf -- "$root/frontend/dist"
-    cp -a "$source" "$root/frontend/dist"
+    mkdir -p -- "$root/frontend/dist"
+    cp -a "$source"/. "$root/frontend/dist"/
+    # 来源清单只给发布脚本看，不能留在被 nginx 托管的目录里
+    rm -f -- "$root/frontend/dist/.aqsp-dist-manifest"
     log "installed prebuilt frontend dist: source=$source sha256=$actual"
 }
 

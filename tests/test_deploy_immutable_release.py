@@ -313,9 +313,21 @@ echo FRONTEND_INHERIT_OK
         assert "FRONTEND_INHERIT_OK" in r.stdout
 
 
+def _write_dist_manifest(source: Path, *, ref: str, index_sha: str) -> None:
+    """写构建助手产出的来源清单（格式见 scripts/deploy/build_frontend_dist.sh）。"""
+    (source / ".aqsp-dist-manifest").write_text(
+        "schema=v1\n"
+        f"ref={ref}\n"
+        f"index_sha256={index_sha}\n"
+        "built_at=2026-12-08T03:10:00Z\n",
+        encoding="utf-8",
+    )
+
+
 @requires_script
 def test_prebuilt_frontend_dist_is_verified_and_installed_without_build():
-    """预构建 dist 可在目标机校验哈希后覆盖继承制品，不触发 npm/vite。"""
+    """预构建 dist 可在目标机校验哈希与来源后覆盖继承制品，不触发 npm/vite。"""
+    commit = "a" * 40
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         cur = base / "current"
@@ -329,6 +341,7 @@ def test_prebuilt_frontend_dist_is_verified_and_installed_without_build():
         (source / "index.html").write_text("verified-new")
         (source / "assets" / "app.js").write_text("bundle")
         digest = hashlib.sha256((source / "index.html").read_bytes()).hexdigest()
+        _write_dist_manifest(source, ref=commit, index_sha=digest)
         (new / "frontend").mkdir(parents=True)
         link = base / "current-link"
         link.symlink_to(cur)
@@ -337,6 +350,7 @@ set -e
 export AQSP_DEPLOY_LIB=1
 source "%s"
 CURRENT_LINK="%s"
+COMMIT="%s"
 SKIP_FRONTEND_BUILD=true
 FRONTEND_DIST_SOURCE="%s"
 FRONTEND_DIST_SHA256="%s"
@@ -345,11 +359,97 @@ install_prebuilt_frontend_dist "%s"
 test "$(cat "%s/frontend/dist/index.html")" = verified-new
 test -f "%s/frontend/dist/assets/app.js"
 test -f "%s/frontend/node_modules/marker.txt"
+test ! -e "%s/frontend/dist/.aqsp-dist-manifest"
 echo PREBUILT_FRONTEND_OK
-""" % (SCRIPT, link, source, digest, new, new, new, new, new)
+""" % (SCRIPT, link, commit, source, digest, new, new, new, new, new, new)
         r = subprocess.run(["bash", "-c", bash], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout + r.stderr
         assert "PREBUILT_FRONTEND_OK" in r.stdout
+        assert "provenance ok" in r.stdout
+
+
+@requires_script
+def test_prebuilt_frontend_dist_requires_provenance_manifest():
+    """只有 sha256 没有来源清单 ⇒ 拒绝（哈希证明不了是哪个 commit 编的）。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        source = base / "dist"
+        root = base / "release"
+        source.mkdir()
+        (source / "index.html").write_text("verified")
+        digest = hashlib.sha256((source / "index.html").read_bytes()).hexdigest()
+        (root / "frontend" / "node_modules").mkdir(parents=True)
+        bash = """
+set +e
+export AQSP_DEPLOY_LIB=1
+source "%s"
+COMMIT="%s"
+SKIP_FRONTEND_BUILD=true
+FRONTEND_DIST_SOURCE="%s"
+FRONTEND_DIST_SHA256="%s"
+install_prebuilt_frontend_dist "%s"
+""" % (SCRIPT, "a" * 40, source, digest, root)
+        r = subprocess.run(["bash", "-c", bash], capture_output=True, text=True)
+        assert r.returncode != 0
+        assert "provenance manifest missing" in r.stderr
+
+
+@requires_script
+def test_prebuilt_frontend_dist_rejects_ref_mismatch():
+    """制品来自别的 commit ⇒ 拒绝（这正是 #710 的原始事故形态）。"""
+    built_from = "a" * 40
+    deploying = "b" * 40
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        source = base / "dist"
+        root = base / "release"
+        source.mkdir()
+        (source / "index.html").write_text("verified")
+        digest = hashlib.sha256((source / "index.html").read_bytes()).hexdigest()
+        _write_dist_manifest(source, ref=built_from, index_sha=digest)
+        (root / "frontend" / "node_modules").mkdir(parents=True)
+        bash = """
+set +e
+export AQSP_DEPLOY_LIB=1
+source "%s"
+COMMIT="%s"
+SKIP_FRONTEND_BUILD=true
+FRONTEND_DIST_SOURCE="%s"
+FRONTEND_DIST_SHA256="%s"
+install_prebuilt_frontend_dist "%s"
+""" % (SCRIPT, deploying, source, digest, root)
+        r = subprocess.run(["bash", "-c", bash], capture_output=True, text=True)
+        assert r.returncode != 0
+        assert built_from in r.stderr
+        assert deploying in r.stderr
+
+
+@requires_script
+def test_prebuilt_frontend_dist_rejects_manifest_hash_disagreement():
+    """清单里的 sha256 与 index.html 不一致 ⇒ 拒绝（清单被手改过）。"""
+    commit = "a" * 40
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        source = base / "dist"
+        root = base / "release"
+        source.mkdir()
+        (source / "index.html").write_text("verified")
+        digest = hashlib.sha256((source / "index.html").read_bytes()).hexdigest()
+        _write_dist_manifest(source, ref=commit, index_sha="c" * 64)
+        (root / "frontend" / "node_modules").mkdir(parents=True)
+        bash = """
+set +e
+export AQSP_DEPLOY_LIB=1
+source "%s"
+COMMIT="%s"
+SKIP_FRONTEND_BUILD=true
+FRONTEND_DIST_SOURCE="%s"
+FRONTEND_DIST_SHA256="%s"
+install_prebuilt_frontend_dist "%s"
+""" % (SCRIPT, commit, source, digest, root)
+        r = subprocess.run(["bash", "-c", bash], capture_output=True, text=True)
+        assert r.returncode != 0
+        assert "disagrees with index.html" in r.stderr
 
 
 @requires_script
@@ -365,11 +465,12 @@ def test_prebuilt_frontend_dist_rejects_hash_mismatch():
 set +e
 export AQSP_DEPLOY_LIB=1
 source "%s"
+COMMIT="%s"
 SKIP_FRONTEND_BUILD=true
 FRONTEND_DIST_SOURCE="%s"
 FRONTEND_DIST_SHA256="%064d"
 install_prebuilt_frontend_dist "%s"
-""" % (SCRIPT, source, 0, root)
+""" % (SCRIPT, "a" * 40, source, 0, root)
         r = subprocess.run(["bash", "-c", bash], capture_output=True, text=True)
         assert r.returncode != 0
         assert "SHA256 mismatch" in r.stderr
