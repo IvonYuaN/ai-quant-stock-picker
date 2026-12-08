@@ -1,6 +1,6 @@
 # AQSP 项目现状（Current State）
 
-> **单一事实来源。** 最后核对：2026-12-08（基线 `origin/main` @ `3625fe09`；数据诚实性 #650–#692 + M28–M36，`#662` 推送健康展示面**已于 15:14–15:25 随 `8d8f5153` 发布**；**企业微信通道整体移除、推送改走 Server酱（PR #731）**；研究线 PR #706 已合并）。上次核对：2026-12-08 早（基线 `origin/main` @ `95c1bef3`）。历史核对：2026-11-26（`edad4624` / #691（#675/#677/#685 已上线；#688 脚本已部署、cron 待授权；#691 修桥接读错 data root，待部署；#692 修变体刷新假成功）；数据诚实性 #650–#692）、2026-11-25（`ac52147c` / #688）、2026-11-24（`d660a31f` / #620）、2026-09-22（`ab6f5fef` / #173）。
+> **单一事实来源。** 最后核对：2026-12-08（基线 `origin/main` @ `dfc341b2`；**`dfc341b2` 已于 16:50 发布 prod + 16:51 同步 runner**，rollback `8d8f5153`；数据诚实性 #650–#692 + M28–M36，`#662` 推送健康展示面**已于 15:14–15:25 随 `8d8f5153` 发布**；**企业微信通道整体移除、推送改走 Server酱（PR #731）**；**#693 变体刷新连续 5 日失败已修（PR #735）**；研究线 PR #706 已合并）。上次核对：2026-12-08 下午（基线 `origin/main` @ `3625fe09`）。历史核对：2026-12-08 早（基线 `origin/main` @ `95c1bef3`）。历史核对：2026-11-26（`edad4624` / #691（#675/#677/#685 已上线；#688 脚本已部署、cron 待授权；#691 修桥接读错 data root，待部署；#692 修变体刷新假成功）；数据诚实性 #650–#692）、2026-11-25（`ac52147c` / #688）、2026-11-24（`d660a31f` / #620）、2026-09-22（`ab6f5fef` / #173）。
 > 本项目由**多个 agent 并行开发**，历史上积累了互相矛盾的阶段文档与任务清单。本文用于回答「**现在到底是什么样**」。
 > 维护规则：本文只写「当前是什么」；历史/过程材料一律下沉 `docs/archive/`，不在此堆叠。
 
@@ -810,6 +810,31 @@
   `push_failures.jsonl` 首次生成且**不再有 `errcode: 850003`**；③若失败，码应是
   Server酱 的 `code=xxxxx`。原根因口径「需企微后台重新授权」**已作废**，
   现为「Server酱 key 是否可用」。
+- **#693 变体刷新连续 5 个交易日失败（PR #735 → `dfc341b2`，已发布）**：
+  runner 的 `variant_run/logs/variant-refresh-2026-12-0{1,2,3,4,7}.log` **每天一条**
+  「拒绝运行变体刷新：运行时 Python 不存在或不可执行:
+  `/opt/aqsp-runner/aqsp-scheduler-current/.venv/bin/python3`」。
+  （最初误判「日志停在 11-27」是看错了目录 —— prod 的是 `/opt/aqsp/data/logs/variants/`，
+  runner 的是 `/opt/aqsp-runner/variant_run/logs/`。**根因一直在，只是没人上 runner 看。**）
+  根因三层：① `runtime_python.sh` 猜不到时**无条件**回落 `${project_root}/.venv`，
+  而 immutable release **不含 venv**；② `dispatch_variant_refresh.sh` 被 cron 直接调用，
+  不经过 entrypoint（那里才 export `AQSP_RUNTIME_VENV_DIR`）；③ 远端 stderr 被
+  `timeout ... ssh` 吞掉，prod 只 `exit 1`。
+  修法：候选清单 + 存在性探测；失败时印远端退出码 + 产物状态 + **runner 日志尾部**。
+  🔴🔴 **两个二次踩坑**（第一版修复在 runner 上实测仍失败）：
+  · **文件系统解析 `..` 是物理的，不是逻辑的** —— `[ -x ".../current/../venv/bin/python3" ]`
+    实际查 `releases/venv`（不存在）；而 `cd <symlink>/..` 走**逻辑**路径得到
+    `/opt/aqsp-runner`。这个不一致正是坑。必须 `cd && pwd -P` 后再拼。
+  · **层级也不同**：runner 是 `<root>/releases/<sha>` + `<root>/venv` ⇒ 相对 release 是
+    **`../../venv`**，不是 `../venv`。
+  真机验证：runner → `/opt/aqsp-runner/venv/bin/python3`（3.10.12）、prod →
+  `/opt/aqsp-vibe-venv/bin/python3`（3.12.3），三种 project_root 全 OK。
+  16:52 手工跑 entrypoint：runner 日志从「拒绝运行」变成
+  「当前未到北京时间 21:00，跳过变体刷新」+ 快照写入成功 ⇒ **修复真生效**。
+  `variant_refresh_status.json` 为 `waiting`（21:00 门禁，**设计行为不是失败**）。
+  ⚠️ 手工裸调 `dispatch_variant_refresh.sh`（不设 `AQSP_PROJECT_ROOT`）会因
+  `PROJECT_ROOT` 默认 `/opt/aqsp` 而报 `/opt/aqsp/.venv` 不存在 —— 那是**调用方式不对**，
+  真实 cron 走 entrypoint（`export AQSP_PROJECT_ROOT=<release>`）无此问题。
 
 **`outputs/`（阶段产物）**
 - 属本地工作区产物，`outputs/` 已被 `.gitignore`；不在仓库历史中，按需本地清理即可。
