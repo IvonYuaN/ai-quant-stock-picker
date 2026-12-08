@@ -584,6 +584,11 @@ def load_catalyst_report_artifact(
         text = resolved.read_text(encoding="utf-8")
     except (OSError, TypeError):
         return _fail("unreadable")
+    # 🔴 UnicodeDecodeError 是 ValueError 的子类：原实现 `json.loads(read_text())`
+    # 在同一个 try 里由 `except ValueError` 兜住非法 UTF-8；拆成两段后必须在这里
+    # 也捕获，否则非法编码文件会让 7 个调用方从「降级」变成「崩溃」（端点 502）。
+    except ValueError:
+        return _fail("corrupt")
     try:
         payload = json.loads(text)
     except ValueError:

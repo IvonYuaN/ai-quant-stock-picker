@@ -32,7 +32,9 @@ export function catalystReportMetadata(data: CatalystData, currentDay = shanghai
     reportDate: validDate ? rawDate : "未记录有效日期",
     dateStatus,
     current: validDate && rawDate === currentDay,
-    sourceLabel: sourceLabels.get(data.source_status || "") || "来源状态未记录",
+    // 未知码原样透传（后端 `unknown:<code>` 或新增码尚未同步标签时），别吞线索。
+    sourceLabel: sourceLabels.get(data.source_status || "")
+      || (data.source_status ? `来源状态未识别：${data.source_status}` : "来源状态未记录"),
     sourceOk: data.source_status === "ok",
     warningCount: data.warnings?.length || 0,
   };

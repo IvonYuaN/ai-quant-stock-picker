@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -3272,6 +3273,15 @@ def test_catalyst_failure_reason_distinguishes_missing_from_corrupt(tmp_path: Pa
     assert load_catalyst_report_artifact(not_object, failure_reason=reasons) is None
     assert reasons == ["not_object"]
 
+    # 🔴 回归守卫：非法 UTF-8 是 UnicodeDecodeError（ValueError 子类）。原实现
+    # 在同一个 try 里降级；拆分 read/parse 后若第一段漏捕 ValueError，会让
+    # 全部 7 个调用方从「降级」变成「崩溃」（端点 502）。
+    bad_encoding = tmp_path / "bad_encoding.json"
+    bad_encoding.write_bytes(b'{"schema_version": 2, "date": "\xff\xfe"}')
+    reasons = []
+    assert load_catalyst_report_artifact(bad_encoding, failure_reason=reasons) is None
+    assert reasons == ["corrupt"]
+
 
 def test_catalyst_failure_codes_have_details_and_frontend_labels() -> None:
     """#716 跨语言守卫：每个后端失败码必须有中文详情 + 前端标签。
@@ -3289,5 +3299,16 @@ def test_catalyst_failure_codes_have_details_and_frontend_labels() -> None:
 
     frontend = Path(__file__).resolve().parents[1] / "frontend/src/lib/catalyst-sector-view.ts"
     source = frontend.read_text(encoding="utf-8")
+    # 排除注释行，避免「注释里写了标签」骗过守卫；并校验标签非空。
+    code_lines = [
+        line.strip()
+        for line in source.splitlines()
+        if not line.strip().startswith(("//", "*", "/*"))
+    ]
     for code in CATALYST_FAILURE_CODES:
-        assert f'["{code}",' in source, f"前端缺 {code} 的中文标签（#716）"
+        matched = [line for line in code_lines if line.startswith(f'["{code}",')]
+        assert matched, f"前端缺 {code} 的中文标签（#716）"
+        # 形如 `["corrupt", "报告 JSON 损坏"],` —— 标签必须非空
+        assert re.search(r'\["%s",\s*"[^"]+"\]' % re.escape(code), matched[0]), (
+            f"前端 {code} 的标签为空"
+        )

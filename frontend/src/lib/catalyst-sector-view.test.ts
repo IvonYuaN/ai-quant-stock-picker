@@ -42,7 +42,7 @@ export const catalystSectorViewContract = {
   readFailureKeepsDatedEvidenceWithoutDuplicateWarning: failed.includes("仍显示上次成功读取的报告") && failed.includes("半导体政策材料") && failed.includes("2020-01-01") && (failed.match(/aq-state-warn/g) ?? []).length === 1,
   failureWithoutDataKeepsRetry: render(null, "请求失败").includes("重试") && !render(null, "请求失败").includes("暂无可聚合"),
   refreshKeepsPriorEvidenceVisible: render(report, "", true).includes("保留上次内容") && render(report, "", true).includes("半导体政策材料"),
-  sourceUnknownIsNotHealthy: unknown.sourceLabel === "来源状态未记录" && !unknown.sourceOk,
+  sourceUnknownIsNotHealthy: unknown.sourceLabel === "来源状态未识别：toString" && !unknown.sourceOk,
   generationCannotInventReportDate: unknown.reportDate === "未记录有效日期" && !unknown.current,
   validCurrentReportIsRecognized: current.current && current.dateStatus === "当日报告" && current.sourceOk,
   futureDateIsNotCurrent: !future.current && future.dateStatus.includes("异常"),
@@ -52,7 +52,10 @@ export const catalystSectorViewContract = {
     "invalid_timestamp", "future_timestamp", "too_old"]
     .every((code) => {
       const label = catalystReportMetadata({ source_status: code, events: [] }).sourceLabel;
-      return label !== "来源状态未记录" && !label.includes("尚未生成") || code === "no_artifact";
+      // no_artifact 唯一允许出现「尚未生成」；其余失败码绝不能说成没生成。
+      const notUnknown = label !== "来源状态未记录" && !label.includes("未识别");
+      const notMisleading = code === "no_artifact" || !label.includes("尚未生成");
+      return notUnknown && notMisleading;
     }),
   readFailureIsNotShownAsHealthyEmpty: (() => {
     const html = render({ source_status: "corrupt", warnings: ["报告 JSON 损坏"], events: [] });
