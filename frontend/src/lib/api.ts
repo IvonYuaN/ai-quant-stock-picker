@@ -757,6 +757,21 @@ export interface GlobalIndex {
   as_of?: string | null;
 }
 
+/**
+ * `/api/global/indices` 的**外层信封**：`data` 是行数组，`as_of` 是最新一行的时间，
+ * `unavailable_reason` 只在**部分缺失**时出现（说清缺了哪几个）。
+ *
+ * 🔴 为什么不能只用 `GlobalIndex[]`：后端在 5 个指数里少拿到 2 个时仍返回 200，
+ * `data` 就只有 3 行 —— 页面只是「少了两张卡」，读起来像「这个源只提供三个指数」。
+ * `get_global_indices()` 的 docstring 里「源无的档跳过」那句话对「源本来就不提供」
+ * 成立，对「这次没取到」是假话（M33）。原因只能由后端自报。
+ */
+export interface GlobalIndicesEnvelope {
+  data: GlobalIndex[];
+  as_of?: string | null;
+  unavailable_reason?: string;
+}
+
 /** 单个策略的表现（后端复用 ledger learner 计算，口径唯一）。 */
 export interface PerformanceStrategy {
   name: string;
@@ -1061,7 +1076,13 @@ export const api = {
   filterVerdict: (options?: AqspRequestOptions) => get<FilterVerdict>("/aqsp/filter-verdict", options),
   emotion: (options?: AqspRequestOptions) => get<ShortTermEmotion>("/market/emotion", options),
   turnoverTop: (options?: AqspRequestOptions) => get<TurnoverTop>("/market/turnover-top", options),
-  globalIndices: (options?: AqspRequestOptions) => get<GlobalIndex[]>("/global/indices", options),
+  /**
+   * 全球指数快照。🔴 必须走 `getEnvelope` 而不是 `get`：
+   * 部分缺失时后端在信封层带 `unavailable_reason`，而 `get` 会把整个信封塌成
+   * `data` 数组，原因随之丢失 —— 页面就只剩「少了两张卡」。
+   */
+  globalIndices: (options?: AqspRequestOptions) =>
+    getEnvelope<GlobalIndicesEnvelope>("/global/indices", options),
   /** 数据源健康台账（进程内、重启清空）。只做观测，不影响 `ok`。 */
   health: () => get<HealthPayload>("/health"),
   events: (code: string) => get<EventCalendarData>(`/events?code=${code}`),

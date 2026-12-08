@@ -10,7 +10,7 @@
 import { useEffect, useState } from "react";
 import { TrendingUp } from "lucide-react";
 import { LoadingState, SectionHeader, StatePanel } from "@/components/ui/primitives";
-import { api, type GlobalIndex, type IndexQuote } from "@/lib/api";
+import { api, type GlobalIndex, type GlobalIndicesEnvelope, type IndexQuote } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { changeClass, formatEvidenceTime, formatSignedPct } from "@/lib/format";
 import { settleSection, type SectionResult } from "@/lib/safe";
@@ -19,6 +19,9 @@ export function IndicesPage() {
   // null = 还没结算（正在读取）；结算后一定是 ready 或 failed。
   const [indices, setIndices] = useState<SectionResult<IndexQuote> | null>(null);
   const [global, setGlobal] = useState<SectionResult<GlobalIndex> | null>(null);
+  // 🔴 外围「部分缺失」的具名原因（M33）。空 = 后端没说缺，或这一段整体失败
+  // （整体失败已由 `globalError` 覆盖，不必重复）。
+  const [globalMissing, setGlobalMissing] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -26,7 +29,21 @@ export function IndicesPage() {
       if (!alive) return;
       // 两段独立结算：一段失败不得连坐另一段，也不得让失败段停在「正在读取」。
       setIndices(settleSection(a, "宽基指数"));
-      setGlobal(settleSection(b, "外围指数"));
+      // 外围走信封：`data` 是行，`unavailable_reason` 只在部分缺失时出现。
+      // 若把信封直接喂给 `settleSection`，`rows` 会变成对象而不是数组。
+      setGlobal(
+        settleSection(
+          b.status === "fulfilled"
+            ? { status: "fulfilled", value: (b.value as GlobalIndicesEnvelope | null)?.data ?? [] }
+            : b,
+          "外围指数",
+        ),
+      );
+      setGlobalMissing(
+        b.status === "fulfilled"
+          ? ((b.value as GlobalIndicesEnvelope | null)?.unavailable_reason ?? "")
+          : "",
+      );
     });
     return () => { alive = false; };
   }, []);
@@ -89,6 +106,12 @@ export function IndicesPage() {
         <SectionHeader number="02 · 外围" title="隔夜外围市场" description="美股与港股上一交易日收盘；时间口径与 A 股不同。" count={globalRows?.length} />
         {!global ? <LoadingState label="正在读取外围指数…" /> : null}
         {globalError ? <StatePanel tone="warn">{globalError}</StatePanel> : null}
+        {!globalError && globalMissing ? (
+          <StatePanel tone="warn">
+            外围指数部分缺失 —— {globalMissing}。表里只有已取到的几档，
+            <b>不代表其余指数不存在</b>；可点刷新重试。
+          </StatePanel>
+        ) : null}
         {globalRows && globalRows.length === 0 ? <p className="aq-note">外围指数源未返回数据。</p> : null}
         {globalRows && globalRows.length > 0 ? (
           <div className="aq-table-wrap">

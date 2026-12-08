@@ -128,6 +128,21 @@ def is_complete(rows: object) -> bool:
     return isinstance(rows, list) and len(rows) >= len(_INDICES)
 
 
+def missing_indexes(rows: object) -> list[str]:
+    """缺了哪几个指数（中文名）。
+
+    🔴 为什么需要：部分缺失时页面只会显示「已取到的两三个」，而 `get_global_indices()`
+    的 docstring 写着「源无的档跳过」—— 那句话对「源本来就不提供这一档」成立，
+    对「这次没取到」是假话。两者在页面上无法区分（M33）。
+
+    返回空列表 = 齐全（或输入根本不是 list，此时由 `is_complete` 的 fail-closed 兜住）。
+    """
+    if not isinstance(rows, list):
+        return []
+    got = {r.get("key") for r in rows if isinstance(r, dict)}
+    return [idx["name"] for idx in _INDICES if idx["key"] not in got]
+
+
 def global_indices() -> list[dict]:
     """全球指数快照（道指 / 标普500 / 纳斯达克 / 恒生 / 恒生科技）。源无的档跳过。
 

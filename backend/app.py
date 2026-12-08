@@ -1602,9 +1602,16 @@ def global_indices():
     """全球指数快照（道指 / 标普500 / 纳斯达克 / 恒生 / 恒生科技）—— A 股看隔夜外围脸色。缓存 5 分钟。"""
     try:
         rows = market.get_global_indices()
+        # 🔴 部分缺失必须自报（M33）：`global_indices()` 的 docstring 写着「源无的档跳过」，
+        # 那句话对「源本来就不提供」成立，对「这次没取到」是假话 —— 而页面上两者长得一样，
+        # 都只是「少了两张卡」。与 #716 / M30 / M31 / M32 同构。
+        missing = gstock.missing_indexes(rows)
         # 证据链（#317 W3）：as_of 取各行行情自身的更新时间里最新的一个。
         # 美股档与港股档本来就不是同一时刻，故只给「最新」这一个汇总值。
-        return {"data": rows, "as_of": astock.latest_as_of(r.get("as_of") for r in rows)}
+        payload = {"data": rows, "as_of": astock.latest_as_of(r.get("as_of") for r in rows)}
+        if missing:
+            payload["unavailable_reason"] = "未取到：%s（源本次未返回，非「该指数不存在」）" % "、".join(missing)
+        return payload
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"全球指数异常：{e}") from e
 
