@@ -31,6 +31,9 @@ import shortline_cloud as sc  # noqa: E402
 def health(tmp_path, monkeypatch):
     path = tmp_path / "push_health.json"
     monkeypatch.setattr(sc, "HEALTH_FILE", path)
+    # 🔴 `_record_health` 现在还会写跨天台账（#728）。不隔离它，测试会往仓库里的
+    # 真实 `research/push_failures.jsonl` 追加行 —— 本地跑一次测试就污染生产台账。
+    monkeypatch.setattr(sc, "FAIL_LOG", tmp_path / "push_failures.jsonl")
     return path
 
 
@@ -218,3 +221,303 @@ def test_every_skip_code_has_a_frontend_label():
     block = ts[start:ts.find("};", start)]
     missing = [code for code in sc.SKIP_CODES if f"{code}:" not in block]
     assert not missing, f"前端缺这些静默原因码的中文标签：{missing}"
+
+
+# --- M36：失败摘要必须可操作（错误码 + 完整修复链接） ---------------------
+#
+# 🔴 真实失败输出：错误码在前、「怎么修」在**尾部**。
+# 按字节截断（`out[:150]`）必然把链接切掉 —— 面板上写着「推送失败」，
+# 却把「怎么修」删了。下面这条是 12-08 实测抓到的 850003 原文（旧 wecom-cli
+# 通道）；换 Server酱之后 `_send_error_summary` 仍要能吃下这种结构 ——
+# 它现在的职责是「任何推送服务的失败 JSON 都压成一行」，不绑定某一家。
+
+_WECOM_850003 = """{ "errcode": 850003, "errmsg": "authorization expired, hint: [1796715103286642238117919], from ip: 38.147.170.174, more info at https://open.work.weixin.qq.com/devtool/query?e=850003", "results_json": null, "help_instruction": "...", "help_message": "当前机器人「消息」使用权限已过期\\n若你是智能机器人创建者，可以[点击这里](https://work.weixin.qq.com/ai/aiHelper/authorizationList?from=chat&forceInnerBrowser=1&aibotid=33776999438284667&type=6)重新授权" }"""
+
+# Server酱的失败体（实测格式：code 非 0 + message）
+_SERVERCHAN_BADKEY = """{"code":40001,"message":"bad pushkey, \\u8bf7\\u68c0\\u67e5 key \\u662f\\u5426\\u6b63\\u786e","errno":40001,"data":{}}"""
+
+
+def test_send_error_summary_keeps_errcode_and_renewal_link():
+    summary = sc._send_error_summary(1, _WECOM_850003)
+    assert "rc=1" in summary
+    assert "errcode=850003" in summary
+    assert "authorization expired" in summary
+    assert "authorizationList" in summary
+    assert "type=6" in summary, "续期链接被截断了"
+    assert len(summary) <= 600
+
+
+def test_send_error_summary_drops_useless_hint_noise():
+    """`hint:` / `from ip:` 是服务端排查用的噪声，对用户没用却占几十字预算。"""
+    summary = sc._send_error_summary(1, _WECOM_850003)
+    assert "hint:" not in summary
+    assert "38.147.170.174" not in summary
+
+
+def test_send_error_summary_understands_serverchan_error_codes():
+    """🔴 摘要不能只认 `errcode` —— Server酱用的是 `code`。
+
+    只认 errcode 的实现在这里会退化成「rc=1 ｜ bad pushkey」而**丢掉 40001**，
+    于是排查时看不出是「key 错」还是「限流」。
+    """
+    summary = sc._send_error_summary(0, _SERVERCHAN_BADKEY)
+    assert "code=40001" in summary, summary
+    assert "bad pushkey" in summary
+    assert "SUCCESS" not in summary
+
+
+def test_send_error_summary_falls_back_to_tail_for_plain_text():
+    """解析不出 JSON（traceback 之类）时保留**尾部** —— 原因通常在末尾。"""
+    out = "\n".join(["Traceback (most recent call last):"] + ["  File x"] * 40
+                    + ["urllib.error.URLError: <urlopen error timed out>"])
+    summary = sc._send_error_summary(1, out)
+    assert "URLError" in summary, "尾部的原因被丢了"
+    assert len(summary) <= 600
+
+
+# --- Server酱推送（2026-12-08 彻底移除企微） ------------------------------
+
+
+def _fake_urlopen(payload: str, status: int = 200):
+    """替身：把 payload 当作响应体返回。"""
+    import io
+
+    class _Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    return lambda req, timeout=None: _Resp(payload.encode("utf-8"))
+
+
+def test_push_send_posts_to_serverchan_and_records_success(health, monkeypatch):
+    """正常路径：POST 到 sctapi，`code:0` ⇒ 成功，且台账落一条 ok。"""
+    seen = {}
+
+    def _fake(req, timeout=None):
+        import io
+        seen["url"] = req.full_url
+        seen["data"] = req.data.decode("utf-8")
+
+        class _Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return _Resp(json.dumps(
+            {"code": 0, "errno": 0, "message": "SUCCESS", "pushid": "1"}).encode("utf-8"))
+
+    monkeypatch.setenv("SERVERCHAN_SENDKEY", "SCTtest")
+    monkeypatch.setattr(sc.urllib.request, "urlopen", _fake)
+
+    assert sc.push_send("## 今日推荐 09:45\n600000 xx") is True
+    assert seen["url"] == "https://sctapi.ftqq.com/SCTtest.send"
+    assert "title=" in seen["data"] and "desp=" in seen["data"]
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["ok_count"] == 1 and h["fail_count"] == 0
+    assert sc.failure_streak()["consecutive_fail_days"] == 0
+
+
+def test_push_send_http_200_with_error_code_is_a_failure(health, monkeypatch):
+    """🔴 Server酱出错时**常返 HTTP 200**，错误只在 body 的 `code` 里。
+
+    只看 HTTP 状态码就会把「key 失效」记成「推送成功」—— 那是最糟的一种静默失败。
+    """
+    monkeypatch.setenv("SERVERCHAN_SENDKEY", "SCTbad")
+    monkeypatch.setattr(sc.urllib.request, "urlopen",
+                        _fake_urlopen(_SERVERCHAN_BADKEY, 200))
+
+    assert sc.push_send("## x") is False
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["fail_count"] == 1, "HTTP 200 被当成了成功"
+    assert "code=40001" in h["last_error"], h["last_error"]
+
+
+def test_push_send_http_error_body_is_parsed(health, monkeypatch):
+    """HTTP 4xx/5xx 的响应体里也可能有可读原因，必须解析而不是只记状态码。"""
+    def _raise(req, timeout=None):
+        raise sc.urllib.error.HTTPError(
+            req.full_url, 500, "Server Error", {},
+            __import__("io").BytesIO(_SERVERCHAN_BADKEY.encode("utf-8")))
+
+    monkeypatch.setenv("SERVERCHAN_SENDKEY", "SCTbad")
+    monkeypatch.setattr(sc.urllib.request, "urlopen", _raise)
+
+    assert sc.push_send("## x") is False
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["fail_count"] == 1
+    assert "code=40001" in h["last_error"], h["last_error"]
+
+
+def test_push_send_missing_sendkey_is_recorded_as_failure(health, monkeypatch, tmp_path):
+    """🔴 没配置 key ⇒ **必须记失败**，不能静默返回 True。
+
+    否则 runner 上忘了放 key，`push_health.json` 会一片干净，老大以为「没信号所以没推」。
+    """
+    monkeypatch.delenv("SERVERCHAN_SENDKEY", raising=False)
+    monkeypatch.setattr(sc, "SENDKEY_FILE", tmp_path / "no_such_key_file")
+
+    assert sc.push_send("## x") is False
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["fail_count"] == 1
+    assert "SERVERCHAN_SENDKEY" in h["last_error"]
+    assert "没有发出" in h["last_error"], "必须说清「没发出去」而不是「无需推送」"
+
+
+def test_sendkey_falls_back_to_file_and_skips_comments(health, monkeypatch, tmp_path):
+    """runner 上没有 `.env` ⇒ 支持一个 600 权限的单行文件（可带注释/空行）。"""
+    key_file = tmp_path / "serverchan_sendkey"
+    key_file.write_text("# 由部署脚本写入\n\nSCTfromfile\n", encoding="utf-8")
+    monkeypatch.delenv("SERVERCHAN_SENDKEY", raising=False)
+    monkeypatch.setattr(sc, "SENDKEY_FILE", key_file)
+    assert sc._sendkey() == "SCTfromfile"
+
+
+def test_env_sendkey_wins_over_file(monkeypatch, tmp_path):
+    """环境变量优先 —— 手工覆盖/测试替身不该被文件改回去。"""
+    key_file = tmp_path / "serverchan_sendkey"
+    key_file.write_text("SCTfromfile\n", encoding="utf-8")
+    monkeypatch.setenv("SERVERCHAN_SENDKEY", "SCTfromenv")
+    monkeypatch.setattr(sc, "SENDKEY_FILE", key_file)
+    assert sc._sendkey() == "SCTfromenv"
+
+
+def test_push_send_records_actionable_error(health, monkeypatch):
+    """端到端：真发一次失败，`last_error` 里必须带着可诊断信息。"""
+    monkeypatch.setenv("SERVERCHAN_SENDKEY", "SCTbad")
+    monkeypatch.setattr(sc.urllib.request, "urlopen",
+                        _fake_urlopen(_SERVERCHAN_BADKEY, 200))
+    assert sc.push_send("test") is False
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["fail_count"] == 1
+    assert "code=40001" in h["last_error"]
+
+
+def test_no_wecom_left_in_push_path():
+    """守卫：推送路径里不许再出现 `wecom-cli` 调用。
+
+    2026-12-08 老大明确要求「彻底移除企微相关的一切」。留着 `wecom_send`
+    只会让人以为还有两条通道，而实际只有一条会跑。
+
+    ⚠️ 注释里提到历史通道是允许的（不然没人知道为什么改成 Server酱），
+    但**任何可执行的字符串**（命令名 / 配置目录常量）都不许留。
+    """
+    src = (Path(__file__).resolve().parents[1]
+           / "research" / "shortline_cloud.py").read_text(encoding="utf-8")
+    assert "wecom_send" not in src, "旧的 wecom_send 还在"
+    assert "WECOM_CONFIG" not in src, "企微授权目录常量还在"
+    code = [ln for ln in src.splitlines() if not ln.lstrip().startswith("#")]
+    # 只看代码行（去掉整行注释），docstring 里的历史说明允许保留
+    joined = "\n".join(code)
+    assert '"wecom-cli"' not in joined, "代码里还在调 wecom-cli"
+    assert "WECOM_CLI_CONFIG_DIR" not in joined
+
+
+# --- #728：跨天失败台账（push_health.json 每天重置，答不出「连续几天」） ----
+
+
+def _log(records):
+    """按 (date, ok) 序列写台账。"""
+    lines = []
+    for i, (d, ok) in enumerate(records):
+        rec = {"date": d, "ts": "%s 10:00:00" % d, "ok": ok}
+        if not ok:
+            rec["error"] = "send rc=1 ｜ errcode=850003"
+            rec["errcode"] = 850003
+        lines.append(json.dumps(rec, ensure_ascii=False))
+    sc.FAIL_LOG.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_failure_streak_counts_days_after_last_success(health):
+    """🔴 核心：`fail_days` 只算**最后一条成功之后**的失败日。
+
+    这正是 11-25 那次的表现：连续 8 个交易日失败，但每天只看 `fail_count`
+    都只是「今天 2 次」。台账把跨天的连续性变成可判读的单一数字。
+    """
+    _log([("2026-11-21", True), ("2026-11-24", True),
+          ("2026-11-25", False), ("2026-11-26", False),
+          ("2026-11-27", False), ("2026-11-28", False)])
+    st = sc.failure_streak()
+    assert st["known"] is True
+    assert st["last_ok_date"] == "2026-11-24"
+    assert st["consecutive_fail_days"] == 4
+    assert st["fail_days"] == ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"]
+    assert st["errcode"] == 850003
+
+
+def test_failure_streak_same_day_multiple_failures_counts_once(health):
+    """一天失败 2 次（盘中 + 收盘）仍是**1 天**，不是 2 天。"""
+    _log([("2026-11-24", True), ("2026-11-25", False), ("2026-11-25", False)])
+    st = sc.failure_streak()
+    assert st["consecutive_fail_days"] == 1
+    assert st["fail_days"] == ["2026-11-25"]
+
+
+def test_failure_streak_resets_after_recovery(health):
+    """恢复之后必须归零 —— 否则一次故障会让 streak 永远涨下去。"""
+    _log([("2026-11-25", False), ("2026-11-26", False), ("2026-11-27", True)])
+    st = sc.failure_streak()
+    assert st["consecutive_fail_days"] == 0, "成功之后没归零"
+    assert st["last_ok_date"] == "2026-11-27"
+
+
+def test_failure_streak_unknown_when_log_missing(health):
+    """🔴 没有台账 ≠ 没有失败。`known=False` 必须与 `0` 可区分（三态铁律）。"""
+    assert not sc.FAIL_LOG.exists()
+    st = sc.failure_streak()
+    assert st["known"] is False
+    assert st["consecutive_fail_days"] == 0
+
+
+def test_record_health_appends_both_outcomes(health):
+    """成功也要落台账 —— 它是「连续失败」的断点，只记失败会让 streak 永不归零。"""
+    sc._record_health(False, "send rc=1 ｜ errcode=850003")
+    sc._record_health(True, "")
+    recs = [json.loads(x) for x in sc.FAIL_LOG.read_text(encoding="utf-8").splitlines()]
+    assert [r["ok"] for r in recs] == [False, True]
+    assert recs[0]["errcode"] == 850003
+    assert sc.failure_streak()["consecutive_fail_days"] == 0
+
+
+def test_failure_log_write_error_does_not_break_push(health, monkeypatch):
+    """台账是辅助证据：它写不进去也不能让推送链路抛异常。"""
+    def _boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(sc, "_append_failure_log", _boom)
+    sc._record_health(True, "")          # 不应抛
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["ok_count"] == 1, "台账失败把健康记录也带走了"
+
+
+def test_failure_log_is_trimmed_to_keep_window(health):
+    """窗口外的行要被裁掉（无限增长会让 runner 磁盘和 rsync 慢慢变重）。"""
+    from datetime import timedelta as _td
+    old = (sc.datetime.now(sc.CST) - _td(days=sc.FAIL_LOG_KEEP_DAYS + 10)).strftime("%Y-%m-%d")
+    new = sc.datetime.now(sc.CST).strftime("%Y-%m-%d")
+    _log([(old, False), (new, True)])
+    sc._trim_failure_log()
+    recs = [json.loads(x) for x in sc.FAIL_LOG.read_text(encoding="utf-8").splitlines()]
+    assert [r["date"] for r in recs] == [new]
+
+
+def test_health_prints_streak(health, tmp_path, monkeypatch, capsys):
+    """`--health` 必须把「连续失败几天」印出来，而不只是「今天失败几次」。"""
+    monkeypatch.setattr(sc, "HERE", tmp_path)
+    (tmp_path / "cron.log").write_text("x\n", encoding="utf-8")
+    _log([("2026-11-24", True), ("2026-11-25", False), ("2026-11-26", False)])
+    assert sc.main(["--health"]) == 0
+    out = capsys.readouterr().out
+    assert "连续失败 2 个交易日" in out, out
+    assert "errcode=850003" in out
+
+
+def test_health_says_unknown_when_no_log(health, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sc, "HERE", tmp_path)
+    (tmp_path / "cron.log").write_text("x\n", encoding="utf-8")
+    assert sc.main(["--health"]) == 0
+    out = capsys.readouterr().out
+    assert "台账尚未建立" in out
+    assert "不等于" in out, "必须说明「无记录」不等于「没失败」"

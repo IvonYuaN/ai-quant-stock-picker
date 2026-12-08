@@ -82,3 +82,38 @@ def test_bt_task_usage_lists_fetch_runner_artifacts() -> None:
     usage = script.split("cat <<'EOF'", maxsplit=1)[1].split("\nEOF", maxsplit=1)[0]
 
     assert "fetch-runner-artifacts" in usage
+
+
+def test_bt_task_fetch_runner_artifacts_alerts_push_channel_after_pull() -> None:
+    """#728：回流之后必须检查推送通道是否连续失败。
+
+    11-25 起推送通道（当时是企业微信机器人）权限过期，连续 8 个交易日 18 次
+    推送全失败而无人发现 —— 因为失败只躺在 runner 的 cron.log，而唯一会主动
+    通知的渠道正是坏掉的那个。
+    """
+    script = (PROJECT_ROOT / "scripts" / "bt_task.sh").read_text(encoding="utf-8")
+    branch = _branch(script, "fetch-runner-artifacts")
+
+    assert "scripts/monitor/alert_push_channel.py" in branch
+    # 顺序必须是「先回流、后判定」：告警读的是 prod 侧回流产物，反过来会读到旧数据。
+    pull_at = branch.index("scripts/fetch_push_health.sh")
+    alert_at = branch.index("alert_push_channel.py")
+    assert pull_at < alert_at, "告警排在了回流之前，会读到上一轮的旧台账"
+
+
+def test_bt_task_has_best_effort_cmd_for_non_shell_commands() -> None:
+    """`run_best_effort_script` 硬编码 `/bin/bash`，不能拿来跑 .py。
+
+    传 .py 进去会被 bash 当脚本读 → 语法错 → 被 best-effort 吞掉 →
+    表现成「跑过了但什么都没发生」，比直接失败更难查。
+    """
+    script = (PROJECT_ROOT / "scripts" / "bt_task.sh").read_text(encoding="utf-8")
+    assert "run_best_effort_cmd() {" in script
+
+    helper = script.split("run_best_effort_cmd() {", maxsplit=1)[1].split(
+        "\n}", maxsplit=1
+    )[0]
+    assert '"/bin/bash"' not in helper, "best_effort_cmd 不该硬编码解释器"
+    assert '"$@"' in helper, "没有把参数透传给命令"
+    assert "return 0" in helper
+    assert "[WARN] best-effort 命令退出码" in helper

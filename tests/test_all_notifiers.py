@@ -159,28 +159,22 @@ def test_send_pushplus_sends(monkeypatch):
     assert payload["title"] == "午盘分析-2026-06-11"
 
 
-def test_send_wechat_marks_business_failure(monkeypatch):
-    _allow_real_notification_posts(monkeypatch)
+def test_removed_wechat_channel_is_not_configured(monkeypatch):
+    """🔴 2026-12-08 彻底移除企微：只设 `WECHAT_WEBHOOK_URL` 不能产生任何通道。
+
+    这条守的是「配置了却永远不发」—— 比没有通道更糟，因为
+    `configured_notification_channels()` 会报「有通道」，调用方以为能送达。
+    """
+    from aqsp.notifier import configured_notification_channels
+
+    for key in ("SERVERCHAN_SENDKEY", "BARK_URL", "PUSHPLUS_TOKEN",
+                "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv(
         "WECHAT_WEBHOOK_URL",
         "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
     )
-    from aqsp.notifier import _send_wechat
-
-    mock_post = MagicMock()
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.headers = {"content-type": "application/json"}
-    mock_response.raise_for_status.return_value = None
-    mock_response.json.return_value = {"errcode": 93000, "errmsg": "invalid markdown"}
-    mock_post.return_value = mock_response
-
-    with patch("requests.sessions.Session.post", mock_post):
-        result = _send_wechat("# 标题\n\n内容")
-
-    assert result is not None
-    assert result.ok is False
-    assert "invalid markdown" in result.detail
+    assert "wechat" not in configured_notification_channels()
 
 
 def test_notify_markdown_suppresses_real_delivery_in_codex_session(monkeypatch):
@@ -228,7 +222,6 @@ def test_notify_markdown_via_config_fanout_splits_summary_and_full_channels(
         return _sender
 
     monkeypatch.setattr("aqsp.notifier._send_serverchan", make_sender("serverchan"))
-    monkeypatch.setattr("aqsp.notifier._send_wechat", make_sender("wechat"))
     monkeypatch.setattr("aqsp.notifier._send_bark", make_sender("bark"))
     monkeypatch.setattr("aqsp.notifier._send_pushplus", make_sender("pushplus"))
     monkeypatch.setattr("aqsp.notifier._send_telegram", make_sender("telegram"))
@@ -246,8 +239,9 @@ def test_notify_markdown_via_config_fanout_splits_summary_and_full_channels(
         summary_markdown="# 摘要版\n\n## 结论\n\n摘要内容",
     )
 
-    assert len(results) == 10
-    summary_channels = {"serverchan", "wechat", "bark", "pushplus", "telegram"}
+    # 10 → 9：企微通道已于 2026-12-08 移除（summary 4 条 + full 5 条）
+    assert len(results) == 9
+    summary_channels = {"serverchan", "bark", "pushplus", "telegram"}
     full_channels = {"feishu", "dingtalk", "discord", "slack", "generic_webhook"}
     for channel, body in sent:
         if channel in summary_channels:
@@ -271,7 +265,6 @@ def test_notify_markdown_via_config_summary_only_uses_summary_channels(monkeypat
         return _sender
 
     monkeypatch.setattr("aqsp.notifier._send_serverchan", make_sender("serverchan"))
-    monkeypatch.setattr("aqsp.notifier._send_wechat", make_sender("wechat"))
     monkeypatch.setattr("aqsp.notifier._send_bark", make_sender("bark"))
     monkeypatch.setattr("aqsp.notifier._send_pushplus", make_sender("pushplus"))
     monkeypatch.setattr("aqsp.notifier._send_telegram", make_sender("telegram"))
@@ -285,7 +278,6 @@ def test_notify_markdown_via_config_summary_only_uses_summary_channels(monkeypat
 
     assert [result.channel for result in results] == [
         "serverchan",
-        "wechat",
         "bark",
         "pushplus",
         "telegram",
@@ -316,7 +308,6 @@ def test_notify_markdown_via_config_summary_does_not_fallback_by_default(
         return _sender
 
     monkeypatch.setattr("aqsp.notifier._send_serverchan", failed_sender("serverchan"))
-    monkeypatch.setattr("aqsp.notifier._send_wechat", lambda _markdown: None)
     monkeypatch.setattr("aqsp.notifier._send_bark", lambda _markdown: None)
     monkeypatch.setattr("aqsp.notifier._send_pushplus", lambda _markdown: None)
     monkeypatch.setattr("aqsp.notifier._send_telegram", lambda _markdown: None)
@@ -358,7 +349,6 @@ def test_notify_markdown_via_config_summary_falls_back_to_full_channels_when_ena
         return _sender
 
     monkeypatch.setattr("aqsp.notifier._send_serverchan", empty_sender)
-    monkeypatch.setattr("aqsp.notifier._send_wechat", empty_sender)
     monkeypatch.setattr("aqsp.notifier._send_bark", empty_sender)
     monkeypatch.setattr("aqsp.notifier._send_pushplus", empty_sender)
     monkeypatch.setattr("aqsp.notifier._send_telegram", empty_sender)
@@ -410,7 +400,6 @@ def test_notify_markdown_via_config_summary_falls_back_to_full_channels_when_onl
         return _sender
 
     monkeypatch.setattr("aqsp.notifier._send_serverchan", empty_sender)
-    monkeypatch.setattr("aqsp.notifier._send_wechat", empty_sender)
     monkeypatch.setattr("aqsp.notifier._send_bark", empty_sender)
     monkeypatch.setattr("aqsp.notifier._send_pushplus", empty_sender)
     monkeypatch.setattr("aqsp.notifier._send_telegram", empty_sender)

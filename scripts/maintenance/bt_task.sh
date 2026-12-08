@@ -414,6 +414,28 @@ run_best_effort_script() {
     return 0
 }
 
+run_best_effort_cmd() {
+    # 与 run_best_effort_script 同语义，但接受**任意命令**（不是 .sh 文件）。
+    #
+    # 🔴 为什么不能直接复用 run_best_effort_script：它硬编码 `/bin/bash "$script_path"`。
+    # 传一个 .py 进去会被 bash 当脚本读 —— 报语法错，而错误被 best-effort 吞掉，
+    # 表现成「跑过了但什么都没发生」，比直接失败更难查。
+    #
+    # 用途：#728 的告警脚本是 Python（要 import aqsp.notifier 走备用通道），
+    # 它退出码 1 表示「需要告警但所有通道都失败」—— 该记 WARN，不该阻断回流任务。
+    local cmd_desc="$1"
+    shift
+    log "开始运行（best-effort）: $cmd_desc"
+    set +e
+    "$@" 2>&1 | tee -a "$RUN_LOG"
+    local cmd_exit_code=${PIPESTATUS[0]}
+    set -e
+    if [ "$cmd_exit_code" -ne 0 ]; then
+        log "[WARN] best-effort 命令退出码 ${cmd_exit_code}（不阻断）: ${cmd_desc}"
+    fi
+    return 0
+}
+
 run_python_script() {
     local script_path="$1"
     shift || true
@@ -654,6 +676,20 @@ case "$ACTION" in
         # 两个脚本都用 exit 2/3 表达「无产物 / 远端更旧」这类判定，走 best-effort。
         run_best_effort_script "${PROJECT_ROOT}/scripts/fetch_paper_arena.sh"
         run_best_effort_script "${PROJECT_ROOT}/scripts/fetch_push_health.sh"
+        # 🔴 回流**之后**立刻检查推送通道是否连续失败（#728）。
+        #
+        # 为什么必须在这里、而不是让老大去看面板：11-25 起当时的推送通道（企微机器人）
+        # 权限过期，连续 8 个交易日、18 次推送全部失败而无人发现 —— 因为失败只躺在
+        # runner 的 cron.log 里，而唯一会「主动通知」的渠道正是坏掉的那个。
+        # 这个脚本走**备用通道**（serverchan / telegram / bark / pushplus 等，
+        # 见 `aqsp.notifier`），与主通道解耦，主通道全挂时它仍然能送出去。
+        #
+        # 用 run_best_effort_cmd 而非 run_python_script：它退出码 1 表示
+        # 「需要告警但所有备用通道都失败」，那是真故障，值得记 WARN；
+        # 但不该让一条告警把整晚的批处理染红。
+        run_best_effort_cmd "alert_push_channel.py" \
+            "${PYTHON_BIN:-python3}" \
+            "${PROJECT_ROOT}/scripts/monitor/alert_push_channel.py"
         ;;    help|-h|--help)
         usage
         ;;

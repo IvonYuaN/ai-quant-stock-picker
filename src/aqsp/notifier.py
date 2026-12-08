@@ -168,7 +168,6 @@ def send_notification(title: str, content: str) -> list[NotifyResult]:
 def _summary_senders():
     return (
         _send_serverchan,
-        _send_wechat,
         _send_bark,
         _send_pushplus,
         _send_telegram,
@@ -189,7 +188,6 @@ def _all_senders():
     return (
         _send_telegram,
         _send_serverchan,
-        _send_wechat,
         *_full_senders(),
         _send_bark,
         _send_pushplus,
@@ -200,8 +198,6 @@ def configured_notification_channels() -> tuple[str, ...]:
     channels: list[str] = []
     if os.getenv("SERVERCHAN_SENDKEY", "").strip():
         channels.append("serverchan")
-    if os.getenv("WECHAT_WEBHOOK_URL", "").strip():
-        channels.append("wechat")
     if os.getenv("BARK_URL", "").strip():
         channels.append("bark")
     if os.getenv("PUSHPLUS_TOKEN", "").strip():
@@ -226,7 +222,7 @@ def configured_notification_channels() -> tuple[str, ...]:
 
 def _has_configured_summary_channels() -> bool:
     return any(
-        channel in {"serverchan", "wechat", "bark", "pushplus", "telegram"}
+        channel in {"serverchan", "bark", "pushplus", "telegram"}
         for channel in configured_notification_channels()
     )
 
@@ -291,19 +287,6 @@ def _send_telegram(markdown: str) -> NotifyResult | None:
         url,
         markdown,
         lambda chunk: {"chat_id": chat_id, "text": chunk, "parse_mode": "Markdown"},
-    )
-
-
-def _send_wechat(markdown: str) -> NotifyResult | None:
-    markdown = compact_notification_markdown(markdown)
-    url = os.getenv("WECHAT_WEBHOOK_URL", "").strip()
-    if not url:
-        return None
-    return _post_chunked(
-        "wechat",
-        url,
-        markdown,
-        lambda chunk: {"msgtype": "markdown", "markdown": {"content": chunk}},
     )
 
 
@@ -499,10 +482,6 @@ def _extract_business_error(channel: str, response: requests.Response) -> str:
         code = data.get("code")
         if code not in (None, 0):
             return f"serverchan code={code}: {data.get('message') or data.get('info') or 'unknown error'}"
-    elif channel == "wechat":
-        code = data.get("errcode")
-        if code not in (None, 0):
-            return f"wechat errcode={code}: {data.get('errmsg') or 'unknown error'}"
     elif channel == "feishu":
         code = data.get("code")
         if code not in (None, 0):

@@ -35,7 +35,7 @@ def _valid_payload(**overrides):
         "enabled": True,
         "mode": "auto",
         "run_time": "15:30",
-        "channels": ["inapp", "wecom"],
+        "channels": ["inapp", "email"],
         "prompt": "每日复盘提示词",
         "retention_days": 30,
         "timezone": "Asia/Shanghai",
@@ -81,6 +81,10 @@ def test_default_settings_are_valid():
         ("timezone", "America/New_York"),
         ("channels", ["slack"]),
         ("channels", ["inapp", "unknown"]),
+        # 🔴 2026-12-08：企微机器人通道已从全仓下线（推送改走 Server酱）。
+        # 渠道枚举必须拒绝它 —— 否则控制面会「校验通过」一个永远发不出去的渠道，
+        # 配置看起来合法、复盘通知却永远到不了。
+        ("channels", ["inapp", "wecom"]),
         ("prompt", "x" * (rc.MAX_PROMPT_LENGTH + 1)),
         ("retention_days", 0),
         ("retention_days", -1),

@@ -161,9 +161,7 @@ def test_server_doctor_env_file_overrides_blank_process_env(
 def test_server_doctor_reports_notify_mode_and_channels(monkeypatch) -> None:
     monkeypatch.setenv("AQSP_NOTIFY_MODE", "fanout")
     monkeypatch.setenv("SERVERCHAN_SENDKEY", "sctp_test_key")
-    monkeypatch.setenv(
-        "WECHAT_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=x"
-    )
+    monkeypatch.setenv("BARK_URL", "https://bark.example.com/push")
 
     checks = server_doctor._notify_checks()
     by_name = {item.name: item for item in checks}
@@ -171,7 +169,8 @@ def test_server_doctor_reports_notify_mode_and_channels(monkeypatch) -> None:
     assert by_name["notify:mode"].status == "ok"
     assert "mode=fanout" in by_name["notify:mode"].detail
     assert "serverchan" in by_name["notify:mode"].detail
-    assert "wechat" in by_name["notify:mode"].detail
+    # 企微通道已于 2026-12-08 移除，改用 bark 验证「多通道」这一层逻辑仍在
+    assert "bark" in by_name["notify:mode"].detail
 
 
 def test_server_doctor_returns_nonzero_when_notify_check_has_error(
