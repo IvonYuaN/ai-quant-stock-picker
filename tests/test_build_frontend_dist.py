@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,6 +22,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "deploy" / "build_frontend_dist.sh"
+DEPLOY_SCRIPT = REPO_ROOT / "scripts" / "deploy" / "deploy_immutable_release.sh"
 
 requires_script = pytest.mark.skipif(
     not SCRIPT.exists(), reason="build helper missing"
@@ -70,6 +72,36 @@ def _init_repo(root: Path) -> str:
         text=True,
         check=True,
     ).stdout.strip()
+
+
+@requires_script
+def test_manifest_fields_match_deploy_reader():
+    """跨文件守卫：构建助手写的字段名，必须与 deploy 校验读的逐字一致。
+
+    两侧各自单测都绿，也不能证明它们对接得上 —— 改一边字段名，另一侧会在
+    **发布时**才 fail-closed 炸掉。仓库已有同类守卫（#684 的 `_path` 一致性、
+    SKIP_CODES 跨语言标签），这里照做。
+    """
+    build_src = SCRIPT.read_text(encoding="utf-8")
+    deploy_src = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+
+    # 写侧：`cat > "$OUT_ABS/.aqsp-dist-manifest" <<EOF ... EOF` 里的 `key=`
+    heredoc = re.search(
+        r'cat > "\$OUT_ABS/\.aqsp-dist-manifest" <<EOF\n(.*?)\nEOF',
+        build_src,
+        re.S,
+    )
+    assert heredoc, "构建助手的 manifest heredoc 找不到（格式被改过？）"
+    written = set(re.findall(r"^([a-z_][a-z0-9_]*)=", heredoc.group(1), re.M))
+
+    # 读侧：`sed -n 's/^key=//p'` 里的 `key`
+    read = set(re.findall(r"sed -n 's/\^([a-z_][a-z0-9_]*)=//p'", deploy_src))
+
+    # 必备的两个字段两侧都要有；写侧多出的（schema/built_at）读侧不必读。
+    for key in ("ref", "index_sha256"):
+        assert key in written, f"构建助手不再写 {key}"
+        assert key in read, f"deploy 不再读 {key}"
+    assert "ref" in written and "ref" in read
 
 
 @requires_script
