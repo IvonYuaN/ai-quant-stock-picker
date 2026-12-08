@@ -686,6 +686,16 @@
   `deploy_immutable_release.sh` 的 `verify_prebuilt_frontend_provenance` 要求清单
   `ref` 与本次解析出的 commit 逐字相等，**缺清单即 fail-closed**。清单复制进 dist 前删除
   （不能留在 nginx 托管目录里）。
+- **外围指数缺档不自报（M33，已修）**：`/api/global/indices` 声明 5 档（道指 / 纳指 / 标普 /
+  日经 / 恒生），实际只取到 3 档时，页面只渲染取到的三行，`get_global_indices()` 的 docstring
+  写着「源无的档跳过」—— 那句话对「源本来就不提供这一档」成立，对「这次没取到」是假话，
+  两者在页面上无法区分。修法：`gstock.missing_indexes(rows)` 给出具名缺档清单，
+  `global_indices()` 在信封层写 `unavailable_reason`（**不是**在 `data` 里塞伪行，避免污染
+  `is_complete` 口径）；前端 `globalIndices` 由 `get` 改走 `getEnvelope`（`get` 会把信封塌成
+  `data` 数组、原因随之丢失），`IndicesPage` 另存 `globalMissing` state 并渲染 warn 面板，
+  明写「不代表其余指数不存在」。后端 5 条 + 前端 3 条守卫，反向验证均转红归位
+  （含「把 `getEnvelope` 改回 `get` ⇒ `globalIndicesUsesEnvelope` 转红」）。
+  同样不进今晚 `668532a2` release。
 
 **`outputs/`（阶段产物）**
 - 属本地工作区产物，`outputs/` 已被 `.gitignore`；不在仓库历史中，按需本地清理即可。

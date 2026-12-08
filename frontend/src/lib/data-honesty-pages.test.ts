@@ -79,11 +79,29 @@ export const marketEmotionHasNoNullFallback = !EMOTION_NULL_FALLBACK.test(market
  * 下面两条断言同时转红。行为断言在 safe.test.ts（settleSection 三态），这里只守页面接线。
  */
 const BOTH_MUST_FAIL = /status\s*===\s*"rejected"\s*&&\s*b\.status\s*===\s*"rejected"/;
+// ⚠️ M33：外围改走信封（`b.value.data`），`settleSection` 的第二个实参不再是裸 `b`。
+// 断言放宽成「`settleSection(` 后面跟着对 b 的处理」—— 仍锁住「每段各自结算」这件事，
+// 但不把实现写法钉死（原断言在信封化之后会误报，那不是回归）。
 export const indicesSettlesEachSectionIndependently =
-  indices.includes("settleSection(a,") && indices.includes("settleSection(b,");
+  indices.includes("settleSection(a,") && /settleSection\(\s*b\.status\s*===/.test(indices);
 export const indicesHasNoBothMustFailGuard = !BOTH_MUST_FAIL.test(indices);
 export const indicesRendersFailedSectionNotLoading =
   indices.includes('indices?.state === "failed"') && indices.includes('global?.state === "failed"');
+
+/**
+ * M33（外围部分缺失，2026-12-08）：5 档只取到 3 档时页面只是「少两张卡」，
+ * 读起来像「这个源只提供三个指数」。后端自报 `unavailable_reason`，
+ * 页面必须把它渲染出来，且**不能**被整体失败态吞掉（那种情况 `globalError` 已说过）。
+ *
+ * 🔴 这条同时守两件事：①页面真的读了信封里的原因；②`api.globalIndices` 仍走
+ * `getEnvelope` —— 一旦有人图省事改回 `get`，信封被塌成 `data` 数组，原因当场丢失，
+ * 而所有类型检查仍会通过（TS 只是少了个可选字段）。
+ */
+export const indicesSurfacesGlobalMissingReason =
+  indices.includes("globalMissing") && indices.includes("!globalError && globalMissing");
+const API_SRC = pageSource("src/lib/api.ts");
+export const globalIndicesUsesEnvelope =
+  /globalIndices:\s*\(options\?: AqspRequestOptions\)\s*=>\s*getEnvelope</.test(API_SRC);
 
 /**
  * M11（KPI 最高分，2026-11-25）：候选行缺分时不得渲染「最高 0.0 分」。
