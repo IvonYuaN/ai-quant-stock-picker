@@ -51,6 +51,43 @@ $RSYNC_SSH "$RUNNER_HOST" "
   echo \"OK py=\$n\"
 "
 
+# 🔴 校验 crontab 里引用的「相对 current 的脚本路径」在新 release 里都存在。
+#
+# 2026-12-08 事故：runner crontab 有 6 条 exclusion_paper_sleeve* 硬编码了
+# 某个具体 release sha。那个 release 被替换后，6 条 cron 每天报
+# \`can't open file '.../research/exclusion_paper_sleeve.py'\`，
+# **连续空转 5 个交易日无人发现** —— 日志只追加报错，没有任何告警。
+# 硬编码已改成 current 软链；这里再加一道闸：切 current 前先确认
+# crontab 引用的脚本在新 release 里真的存在，不存在就拒绝切换。
+#
+# 只检查「在 current 之下」的相对路径（cron 用 \`cd current && python X\` 形式），
+# 绝对路径的旧式硬编码由下面的 stale-sha 检查单独拦。
+log "校验 crontab 引用的脚本在目标 release 内存在"
+$RSYNC_SSH "$RUNNER_HOST" "
+  set -e
+  R='$DEST'
+  CURRENT='$RUNNER_ROOT/aqsp-scheduler-current'
+  missing=''
+  # 收集 crontab 里所有 \`cd <...>/aqsp-scheduler-current && ... python <path>\` 的 <path>
+  while IFS= read -r p; do
+    [ -n \"\$p\" ] || continue
+    if [ ! -f \"\$R/\$p\" ]; then
+      missing=\"\$missing \$p\"
+    fi
+  done < <(crontab -l 2>/dev/null \
+    | grep -v '^[[:space:]]*#' \
+    | grep 'aqsp-scheduler-current' \
+    | grep -oE '(python3?|bash|sh) +[^ >]+\.(py|sh)' \
+    | awk '{print \$2}' \
+    | sed 's#.*aqsp-scheduler-current/##' \
+    | sort -u)
+  if [ -n \"\$missing\" ]; then
+    echo \"CRON_SCRIPT_MISSING:\$missing\" >&2
+    exit 5
+  fi
+  echo 'OK cron-scripts'
+"
+
 # 只有完整性校验通过后才切 current；rollback/current 都用临时软链原子替换。
 $RSYNC_SSH "$RUNNER_HOST" "
   set -e
