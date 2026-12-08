@@ -720,6 +720,37 @@
   cron 只调 `release_task_entrypoint.sh`，脚本由 immutable release 提供。
   🔴 两个脚本用 exit 2/3 表达「无产物 / 远端更旧」——**判定不是故障**，故新增
   `run_best_effort_script`（吞退出码 + `[WARN]` 日志），避免正常判定把 cron 标红、淹没真故障。
+- **检测取数失败被记成「本轮无新信号」（M35，已修）**：`shortline_cloud.main()` 里
+  `run_detection()` 抛异常后 `det` 仍是 `{}`，与「检测成功但确实没有新信号」是**同一个表达式**
+  `not det.get("new_hits")` ⇒ 两者一起落到 `_record_skip("no_signal")`。网络抖动取数失败，
+  在健康面板上被记成「本轮无新触板、也无新模式信号」。cron.log 实测已发生 2 次
+  （`detection rc=1: … urllib …`）。与 #716 / M28–M34 同构。修法：新增 `detection_failed`
+  原因码（文案明写「信号未知（不等于没有信号）」），静默出口**先判异常**再判无信号；
+  前端 `SKIP_REASON_LABELS` 同步（跨语言守卫）。`b8fa7a65`。
+- **推送失败摘要把续期链接截断（M36，已修）**：`_record_health` 用 `out[:150]` 截断，而
+  `wecom-cli` 失败 JSON 里 `errcode` 在前、`help_message`（**含续期链接**）在尾部 ⇒
+  链接必然被切。实测 850003 只剩 `…more info at https://open.work.`，
+  「当前机器人「消息」使用权限已过期，点这里续期」整段没了 —— 面板上写着「推送失败」，
+  却把「怎么修」删了。修法：`_send_error_summary()` 解析 JSON 重组
+  `errcode` + `errmsg` + **完整** `help_message` 链接，去掉 `hint:` / `from ip:` /
+  `more info at` 三段噪音；上限 200 → 600。
+  ⚠️ **过程教训**：这一条曾因「改动留在工作区没提交、随后 `git reset --hard`」而丢失，
+  而 squash 的 commit message 却写着它 —— 本次重做并**先提交再合并**。
+- **推送通道坏了没人知道（#728，已补告警兜底，未关闭）**：11-25 起企微机器人「消息」
+  权限过期（`errcode 850003`），**连续 8 个交易日、18 次推送全部失败**而无人发现。原因不是
+  「没记录」，而是：①`push_health.json` **跨天重置**，`fail_count` 永远只是「今天失败几次」，
+  每天看都像偶发；②唯一会主动通知的渠道（企微机器人）正是坏掉的那个 —— 自报警是死循环。
+  修法（`feat/push-failure-log-728` / PR #731）：
+  · runner 侧新增 `push_failures.jsonl`（只追加、120 天窗口），**成功也记**（它是「连续失败」
+    的断点，只记失败会让 streak 永不归零）；`failure_streak()` 给出 `consecutive_fail_days`，
+    `--health` 直接印出来，台账不存在时明说「无记录不等于没失败」（三态铁律）。
+  · `scripts/monitor/alert_push_channel.py`：读 prod 侧回流台账，连续 ≥2 个交易日失败就走
+    `aqsp.notification_runtime`（serverchan / 微信 webhook / telegram / bark）—— **别的通道**；
+    `kind` 带 streak 天数，天数增加才再发；850003 时正文带重新授权链接。
+  · `fetch_push_health.sh` 顺带回流台账（缺失**不改退出码**）；`bt_task.sh fetch-runner-artifacts`
+    在回流**之后**调告警，新增 `run_best_effort_cmd`（`run_best_effort_script` 硬编码
+    `/bin/bash`，跑 .py 会被当脚本读 → 语法错 → 被 best-effort 吞掉，表现成「跑过了但什么都没发生」）。
+  🔴 **#728 不能关**：根因是权限过期，需仓主在企微后台重新授权；本改动只补「坏了能被发现」。
 
 **`outputs/`（阶段产物）**
 - 属本地工作区产物，`outputs/` 已被 `.gitignore`；不在仓库历史中，按需本地清理即可。
