@@ -1,0 +1,10 @@
+{
+  "probe": "bucket_def_compare",
+  "table_17y": {
+    "sameday": {"low": {"ann": 2.37, "mdd": -67.16}, "mid": {"ann": 2.37, "mdd": -67.16, "note": "INVALID: old script has no mid branch, fell back to low"}, "high": {"ann": 1.84, "mdd": -74.97}, "market": {"ann": 0.31, "mdd": -69.60}},
+    "sum20": {"low": {"ann": 19.24, "mdd": -50.33}, "mid": {"ann": -0.61, "mdd": -71.89}, "high": {"ann": -13.63, "mdd": -93.23}, "market": {"ann": 0.31, "mdd": -69.60}}
+  },
+  "post2024_sum20_rolling": {"low": {"ann": 32.17, "mdd": -22.92, "trough": "20260722"}, "mid": {"ann": 11.03, "mdd": -25.37}, "high": {"ann": 1.35, "mdd": -38.23}, "market": {"ann": 12.09, "mdd": -25.70}},
+  "consistency_check": "market bucket identical across definitions (0.31/-69.60) PASS",
+  "verdict": "direction-reversed conclusion STRONGER under honest definition (high -13.63%/yr, MDD -93.23%); post-2024 gradient steep in rolling NAV but low excess not significant under honest口径 (t=0.99)"
+}
