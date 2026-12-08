@@ -172,7 +172,11 @@ def build_markdown(st: dict, threshold: int) -> str:
         "- 上次成功：%s" % (st["last_ok_date"] or "台账起点（窗口内无成功记录）"),
     ]
     if st.get("errcode"):
-        lines.append("- 错误码：`errcode=%s`" % st["errcode"])
+        # 🔴 字段名是 `errcode`（台账列名，跨通道沿用），但**值的来源随通道而变**：
+        # 旧企微是 `errcode=850003`，Server酱 是 `code=40001`。这里印「错误码：`40001`」
+        # 而不是「errcode=40001」—— 后者会让人去 Server酱 文档里找一个根本不存在的
+        # `errcode` 字段。台账列名保持 `errcode` 是为了兼容已回流的历史副本。
+        lines.append("- 错误码：`%s`" % st["errcode"])
     if st.get("last_error"):
         lines += ["", "**最近错误**：", "", "```", st["last_error"][:500], "```"]
     lines += [
