@@ -180,7 +180,12 @@ def test_markdown_explains_legacy_850003_is_from_removed_channel(mod):
         "consecutive_fail_days": 2,
         "last_error": "send rc=1 ｜ errcode=850003", "errcode": 850003,
     }, threshold=2)
-    assert "errcode=850003" in md
+    assert "`850003`" in md, "错误码值必须在正文里"
+    # 只检查「错误码」那一行：正文里的「最近错误」代码块是台账**原文**，
+    # 必须原样保留（那里出现 errcode=850003 是对的，它就是旧通道的原始报错）。
+    code_lines = [ln for ln in md.splitlines() if ln.startswith("- 错误码：")]
+    assert code_lines, "没有印错误码行"
+    assert code_lines[0] == "- 错误码：`850003`", code_lines[0]
     assert "连续失败 2 个交易日" in md
     assert "已移除" in md, "必须说明这条通道已经不在了"
     assert "authorizationList" not in md, "别再指向早已失效的重新授权链接"
@@ -234,7 +239,7 @@ def test_alert_goes_through_backup_channel(mod, tmp_path, monkeypatch, capsys):
 
     assert mod.main([]) == 0
     assert sent, "没有走备用通道发送"
-    assert "errcode=850003" in sent[0]["md"]
+    assert "`850003`" in sent[0]["md"]
     assert sent[0]["kind"] == "push_channel_down_2d", "kind 未带 streak 天数"
 
 
