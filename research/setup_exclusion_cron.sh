@@ -17,7 +17,11 @@
 set -euo pipefail
 
 RUNNER="aqsp-runner"
-RELEASE_DIR="/opt/aqsp-runner/releases/fc54fea720ffbece11a8b0b23352adf2e2bf1265"
+# 🔴 用 current 软链，不要写死 release sha。
+# 2026-12-08 事故：这里写死 `fc54fea720...`，之后该 release 被 GC/替换，
+# 6 条 exclusion cron 从 12-01 起每天 `can't open file` 空转，
+# 而日志只追加报错、没人看见。改成软链后每次发版自动跟随。
+RELEASE_DIR="/opt/aqsp-runner/aqsp-scheduler-current"
 DB_PATH="/opt/aqsp-runner/data/astocks_raw.db"
 SCRIPT="research/exclusion_paper_sleeve.py"
 

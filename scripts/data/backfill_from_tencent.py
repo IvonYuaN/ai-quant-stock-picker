@@ -20,7 +20,18 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-API = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={sym},day,{start},{end},320,"
+# 🔴 腾讯有**两个**等价的历史 K 线入口，必须都试。
+#
+# 2026-12-08 事故：`web.ifzq.gtimg.cn` 在 runner 上稳定返回 501 腾讯 WAF 拦截页
+# （`waf.tencent.com/501page.html`），当天 5155 只全部失败、覆盖率 2147/5156。
+# 排查发现 `proxy.finance.qq.com` 是同一份数据的另一个入口，**完全不受影响**
+# （实测 20/20 成功，返回字段与 qfqday 一致）。
+# 只写一个域名，等于把整条数据链路押在腾讯某个域名的风控策略上。
+API_HOSTS = (
+    "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+    "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get",
+)
+API = API_HOSTS[0] + "?param={sym},day,{start},{end},320,"
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"}
 # 本机存在 MITM 代理，其根证书不在 certifi 信任链内；行情为公开数据，不做证书校验
 SSL_CTX = ssl._create_unverified_context()
@@ -80,15 +91,34 @@ def fetch_range(sym: str, start: str, end: str) -> list[list[str]]:
 
 
 def fetch(sym: str, start: str, end: str) -> list[list[str]]:
-    url = API.format(sym=sym, start=start, end=end)
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=20, context=SSL_CTX) as resp:
-        payload = json.loads(resp.read().decode("utf-8", "replace"))
-    if payload.get("msg"):
-        # 腾讯对非法参数以 code=0 + msg=param error + 空 data 静默返回，必须显式暴露
-        raise ValueError(f"api msg={payload['msg']}")
-    node = (payload.get("data") or {}).get(sym) or {}
-    return node.get("day") or []
+    """按 `API_HOSTS` 顺序逐个入口尝试，任一成功即返回。
+
+    🔴 只在**第一个**入口失败（WAF 501 / 连接断）时才换下一个；
+    参数错误（`msg=param error`）是数据问题，换域名也没用，直接抛。
+    """
+    last_exc: Exception | None = None
+    for host in API_HOSTS:
+        url = f"{host}?param={sym},day,{start},{end},320,"
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=20, context=SSL_CTX) as resp:
+                payload = json.loads(resp.read().decode("utf-8", "replace"))
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_exc = exc
+            continue
+        if payload.get("msg"):
+            # 腾讯对非法参数以 code=0 + msg=param error + 空 data 静默返回，必须显式暴露
+            raise ValueError(f"api msg={payload['msg']}")
+        node = (payload.get("data") or {}).get(sym) or {}
+        # 🔴 腾讯对不同 param 组合返回的 key 不一样：
+        #   带 fq 参数（本脚本的 `...,320,`）通常给 `day`；
+        #   带 `qfq` 后缀时给 `qfqday`，此时 `day` 为 None。
+        # 2026-12-08 排查时实测两种都出现过。只读 `day` 会在某些请求下
+        # **静默返回空列表**，被上层当成「这只票没数据」而不是「读错了 key」。
+        return node.get("day") or node.get("qfqday") or []
+    if last_exc is not None:
+        raise last_exc
+    return []
 
 
 def main() -> int:

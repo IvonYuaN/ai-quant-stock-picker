@@ -136,10 +136,24 @@ def _tx_backfill(db: str, day: str, scripts_dir: Path) -> tuple[int, int]:
 
 
 def _bs_gap_fill(db: str, days: Iterable[str], anchor: str, scripts_dir: Path) -> None:
-    """baostock 串行补 (symbol, date) 精确缺口。"""
-    script = scripts_dir / "backfill_mid_gaps_bs.py"
-    if not script.exists():
-        print(f"[warn] 缺少 {script}，跳过 baostock 兜底", flush=True)
+    """baostock 串行补 (symbol, date) 精确缺口。
+
+    🔴 `backfill_mid_gaps_bs.py` 一直在 `research/` 下，不在 `scripts/data/`。
+    2026-12-08 事故：这里只查 `scripts_dir`（= `scripts/data/`）⇒ 永远 not exists
+    ⇒ 打印一行 `[warn] 缺少 ...` 就 return，**兜底形同虚设**。
+    当天腾讯失败率 60%（2120/5267 行），本该由 baostock 补上，
+    结果覆盖率闸门报 ❌ 而真正原因（兜底脚本路径错）只在一行 warn 里。
+    现在按「scripts_dir → 仓库根 research/」两处探测。
+    """
+    candidates = [
+        scripts_dir / "backfill_mid_gaps_bs.py",
+        # scripts/data/ → scripts/ → 仓库根
+        scripts_dir.parent.parent / "research" / "backfill_mid_gaps_bs.py",
+    ]
+    script = next((p for p in candidates if p.exists()), None)
+    if script is None:
+        tried = "、".join(str(p) for p in candidates)
+        print(f"[warn] 找不到 baostock 兜底脚本，跳过（已尝试: {tried}）", flush=True)
         return
     _run([
         sys.executable, str(script), db,

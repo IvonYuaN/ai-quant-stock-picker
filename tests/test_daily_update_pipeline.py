@@ -233,3 +233,87 @@ def test_main_returns_zero_when_nothing_to_do(tmp_path) -> None:
                  "--scripts-dir", str(tmp_path)])
 
     assert code == 0
+
+
+def test_bs_gap_fill_falls_back_to_research_dir(tmp_path, capsys) -> None:
+    """🔴 2026-12-08 事故防回归：baostock 兜底脚本在 research/，不在 scripts/data/。
+
+    事故现场：`_bs_gap_fill` 只查 `scripts_dir`（= `scripts/data/`），
+    `backfill_mid_gaps_bs.py` 实际在 `research/` ⇒ 永远 not exists
+    ⇒ 打印一行 warn 就 return，**兜底形同虚设**。
+    那天腾讯失败率 60%（2120/5267 行），本该 baostock 补上，
+    结果覆盖率闸门报 ❌，真正原因只藏在一行 warn 里。
+    """
+    from scripts.data.daily_update_pipeline import _bs_gap_fill
+
+    # 造仓库布局：<root>/scripts/data/ + <root>/research/
+    root = tmp_path / "repo"
+    scripts_data = root / "scripts" / "data"
+    scripts_data.mkdir(parents=True)
+    research = root / "research"
+    research.mkdir()
+
+    marker = tmp_path / "invoked.txt"
+    script = research / "backfill_mid_gaps_bs.py"
+    script.write_text(
+        "import sys, pathlib\n"
+        f"pathlib.Path({str(marker)!r}).write_text(' '.join(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+
+    _bs_gap_fill("db.sqlite", ["2026-12-08"], "2026-12-04", scripts_data)
+
+    out = capsys.readouterr().out
+    assert "跳过 baostock 兜底" not in out, (
+        "在 research/ 下明明有脚本，不该跳过兜底"
+    )
+    assert marker.exists(), "兜底脚本没有被调用 —— 回退逻辑失效"
+    assert "2026-12-08" in marker.read_text(encoding="utf-8")
+
+
+def test_bs_gap_fill_warns_with_all_candidates_when_truly_missing(
+    tmp_path, capsys
+) -> None:
+    """两处都没有时，警告要列出**所有**尝试过的路径（不是只报一个）。"""
+    from scripts.data.daily_update_pipeline import _bs_gap_fill
+
+    root = tmp_path / "repo"
+    scripts_data = root / "scripts" / "data"
+    scripts_data.mkdir(parents=True)
+
+    _bs_gap_fill("db.sqlite", ["2026-12-08"], "2026-12-04", scripts_data)
+
+    out = capsys.readouterr().out
+    assert "找不到 baostock 兜底脚本" in out
+    assert "已尝试" in out
+    assert "scripts/data/backfill_mid_gaps_bs.py" in out
+    assert "research/backfill_mid_gaps_bs.py" in out
+
+
+def test_bs_gap_fill_prefers_scripts_dir_when_both_exist(tmp_path) -> None:
+    """两处都有时优先用 scripts_dir（显式传入的优先）。"""
+    from scripts.data.daily_update_pipeline import _bs_gap_fill
+
+    root = tmp_path / "repo"
+    scripts_data = root / "scripts" / "data"
+    scripts_data.mkdir(parents=True)
+    research = root / "research"
+    research.mkdir()
+
+    preferred = tmp_path / "preferred.txt"
+    (scripts_data / "backfill_mid_gaps_bs.py").write_text(
+        "import pathlib\n"
+        f"pathlib.Path({str(preferred)!r}).write_text('ok')\n",
+        encoding="utf-8",
+    )
+    fallback = tmp_path / "fallback.txt"
+    (research / "backfill_mid_gaps_bs.py").write_text(
+        "import pathlib\n"
+        f"pathlib.Path({str(fallback)!r}).write_text('ok')\n",
+        encoding="utf-8",
+    )
+
+    _bs_gap_fill("db.sqlite", ["2026-12-08"], "2026-12-04", scripts_data)
+
+    assert preferred.exists(), "应优先用 scripts_dir 里的那份"
+    assert not fallback.exists(), "不该回退到 research/"
