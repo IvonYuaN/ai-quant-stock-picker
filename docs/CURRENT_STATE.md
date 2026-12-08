@@ -655,6 +655,17 @@
   真实快照实测：线上 `部分可用` 仍判 healthy 显示「3 条」；模拟 `超时/失败/未产出`
   均显示「条数未知 + 消息来源未取到 · <状态>」，`无高影响消息` 仍为「0 条」。
   同样不进今晚 `668532a2` release。
+- **短线情绪四种「没有数据」被折成同一个空对象（M31，已修）**：`backend/market.py::_emotion()`
+  在「涨停池取数失败 / 炸板池取数失败 / 跌停池取数失败 / 八天都成功但全空」四种情形下
+  一律 `return {}`，HTTP 仍是 200。前端拿到的只是「空」，只能写一句「非交易日或盘前常见」——
+  源挂了被说成今天没数据，与 #716 / M28 / M30 同构。而且 `summarizeSourceHealth` 兜不住：
+  `push2ex` 失败时 `consecutive_errors` 未必累积（实测 `error_count=1` 而 `healthy=True`），
+  提示条不保证出现。修法：前两种失败返回 `{"unavailable_reason": "..."}`（列明缺哪个池、
+  哪一天），「八天都成功但全空」仍返回纯 `{}`（长假/停市 = 确实没有）；前端
+  `ShortTermEmotion.unavailable_reason` → `market-load` → `MarketView.unavailableReasons`
+  → `MarketPage.section()` 在 `200 + 空载荷` 时渲染「此项取数失败：<原因>」，
+  emotion 空态文案改写为「连续回溯 8 个自然日，涨停池都成功返回但为空」。
+  后端 5 条 + 前端 2 条契约，反向验证均转红归位。同样不进今晚 `668532a2` release。
 - 🔴 **预构建前端制品与 `--ref` 未绑定（issue #710，已修）**：`--frontend-dist-source`
   只校验「上传的 `index.html` 与操作者给的 sha256 一致」，**证明不了它属于哪个 commit**
   —— 拿 A 版本构建的 dist 配 B 版本的 `--ref` 发布，哈希校验全过，线上却是另一套前端。

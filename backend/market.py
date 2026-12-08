@@ -369,17 +369,21 @@ def _emotion() -> dict:
     # 定位最近交易日：从今天往前回溯，第一日有涨停池即取（非交易日/盘前返空则继续回溯）。
     # 🔴 回溯只对「成功但空」的日期进行。取数失败（None）时**必须停**：否则会把
     # 上一交易日的池当成今天的，页面标着「今天」却是一周前的连板梯队。
+    # 🔴 四种「没有情绪数据」的原因**不能都回 `{}`**（2026-12-08，M31）：
+    # 前端只看到空对象，就只能写一句「非交易日或盘前常见」，把源故障说成正常态。
+    # 空 `{}` 保留给「真没有」的两种，失败态附 `unavailable_reason` 让前端说真话。
     today = datetime.now(BEIJING).date()
     resolved, zt = "", []
     for back in range(8):
         d = (today - timedelta(days=back)).strftime("%Y%m%d")
         pool = astock.em_zt_topic_pool("getTopicZTPool", d, "fbt:asc")
         if pool is None:
-            return {}
+            return {"unavailable_reason": f"涨停池取数失败（{d}）：东财 push2ex 未返回"}
         if pool:
             resolved, zt = d, pool
             break
     if not resolved:
+        # 八天都成功返回、但池子全空 —— 长假/停市，这是**确实没有**，不是失败。
         return {}
 
     zb = astock.em_zt_topic_pool("getTopicZBPool", resolved, "fbt:asc")  # 炸板池
@@ -390,7 +394,14 @@ def _emotion() -> dict:
     # 「跌停 0 家」在强势日是事实，在取数失败时是假话，二者不能混。
     # 昨涨停池只影响晋级率，缺失时降级为 None 而不是抹掉整块。
     if zb is None or dt is None:
-        return {}
+        missing = "、".join(
+            name
+            for name, pool in (("炸板池", zb), ("跌停池", dt))
+            if pool is None
+        )
+        return {
+            "unavailable_reason": f"{missing}取数失败（{resolved}）：不拿 0 家冒充"
+        }
     yzt = yzt or []
 
     boards = [_num(p.get("lbc")) or 1 for p in zt]  # 每只连板数（缺省按 1 板）

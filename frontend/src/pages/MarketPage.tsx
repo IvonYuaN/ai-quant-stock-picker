@@ -358,6 +358,8 @@ export function MarketPage() {
     children: React.ReactNode;
     auxiliary?: boolean;
   }) => {
+    // 🔴 后端 200 + 空载荷也要能说清「是源失败」：`failedSections` 只认接口抛错。
+    const upstreamReason = view?.unavailableReasons[opts.source] ?? "";
     return (
       <section id={opts.id} className="aq-section">
         <SectionHeader title={opts.title} description={opts.description} icon={opts.icon} />
@@ -365,6 +367,10 @@ export function MarketPage() {
           <LoadingState label={`正在读取${MARKET_SECTION_LABELS[opts.source]}…`} />
         ) : failedSections.includes(MARKET_SECTION_LABELS[opts.source]) ? (
           <StatePanel tone="warn">此项读取失败，可点页头“刷新”重试；其余数据独立显示。</StatePanel>
+        ) : upstreamReason && !opts.available ? (
+          <StatePanel tone="warn">
+            此项取数失败：{upstreamReason}。这不代表今天没有数据，可点页头“刷新”重试。
+          </StatePanel>
         ) : opts.available ? (
           opts.auxiliary ? (
             <details className="aq-workspace-fold">
@@ -486,7 +492,7 @@ export function MarketPage() {
             icon: Flame,
             available: availability.emotion,
             emptyTitle: "短线情绪未返回",
-            emptyDetail: "涨停板数据源本次未返回（非交易日或盘前常见）。",
+            emptyDetail: "连续回溯 8 个自然日，涨停池都成功返回但为空 —— 通常是长假或停市；源取数失败会另行标注，不会被说成「今天没有数据」。",
             children: <EmotionBlock view={view} onPick={setPicked} />,
           })}
           {section({

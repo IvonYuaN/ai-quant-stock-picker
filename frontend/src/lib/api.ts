@@ -281,6 +281,12 @@ export interface ShortTermEmotion {
   lianban_stocks: LianbanStock[];
   seal_rate: number | null; break_rate: number | null; promotion_rate: number | null;
   yzt_count: number;
+  /**
+   * 🔴 后端自报的取数失败原因（空 = 后端没说失败）。
+   * 涨停池 / 炸板池 / 跌停池取不到时后端 `return {}` 且 HTTP 仍是 200，
+   * 前端若只看「字段空」就会把源故障读成「非交易日或盘前」。
+   */
+  unavailable_reason?: string;
 }
 
 // 全市场成交额榜（客观公开榜单）
