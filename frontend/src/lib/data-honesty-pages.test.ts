@@ -381,3 +381,21 @@ export const dataPageUsesPushHealthView = dataPage.includes("buildPushHealthView
 export const dataPageRendersPushCounts = dataPage.includes("pushView.counts.ok");
 export const dataPageDoesNotFallbackPushCountsToZero =
   !/pushHealth\.(ok_count|fail_count|skip_count)\s*\?\?\s*0/.test(dataPage);
+
+/**
+ * 推送状态的「日期归属」（#662 第二落点）。
+ *
+ * 推送健康只描述**今天**：`push_health.json` 里没有历史日期的记录。切到历史日期时
+ * 若照样渲染「今日静默 12 次」，用户会把今天的状态读成那一天的 —— 与本仓
+ * 「不拿今天的状态冒充历史日」同一条红线，而且这种错不会让页面崩、截图也看不出来。
+ */
+const todayWorkspace = pageSource("src/components/aqsp/TodayWorkspace.tsx");
+
+export const todayPageGatesPushLineByHistorical =
+  /historical\s*\?\s*null\s*:\s*<PushHealthLine\s*\/>/.test(todayWorkspace);
+export const todayPagePassesHistoricalToPersistentBlock =
+  todayWorkspace.includes("historical={data?.meta?.historical ?? false}");
+export const dataPageDeclaresHistoricalForPushSection =
+  dataPage.includes("const historical = data.meta?.historical ?? false");
+export const dataPageExplainsHistoricalPushState =
+  dataPage.includes("推送状态只描述今天");
