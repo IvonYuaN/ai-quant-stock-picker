@@ -163,6 +163,40 @@ def test_sibling_venv_wins_over_release_local_venv(tmp_path):
     assert proc.stdout.strip() == str(expected), proc.stdout
 
 
+def test_symlinked_project_root_resolves_sibling_venv(tmp_path):
+    """🔴🔴 runner 的**真实**布局：`project_root` 是个 symlink。
+
+    `/opt/aqsp-runner/aqsp-scheduler-current` → `releases/<sha>`，
+    而真实 venv 在 `/opt/aqsp-runner/venv`（相对 **symlink 本身** 是 `../venv`）。
+
+    坑在于：**文件系统解析 `..` 是物理的，不是逻辑的**。
+    `[ -x "/opt/aqsp-runner/aqsp-scheduler-current/../venv/bin/python3" ]`
+    实际查的是 `/opt/aqsp-runner/releases/venv/bin/python3`（不存在），
+    而不是 `/opt/aqsp-runner/venv/bin/python3`（存在）。
+
+    （`cd <symlink>/..` 却走**逻辑**路径 —— 这个不一致正是坑的来源，
+    第一版修复就是照 `cd` 的直觉写的，在 runner 上实测仍然失败：
+        `解析结果: /opt/aqsp-runner/aqsp-scheduler-current/.venv/bin/python3`）
+    """
+    root = tmp_path / "aqsp-runner"
+    releases = root / "releases"
+    real_release = releases / "fc54fea720ffbece11a8b0b23352adf2e2bf1265"
+    real_release.mkdir(parents=True)
+    current = root / "aqsp-scheduler-current"
+    current.symlink_to(real_release)
+
+    expected = root / "venv" / "bin" / "python3"
+    expected.parent.mkdir(parents=True)
+    expected.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    expected.chmod(0o755)
+
+    proc = _run('aqsp_runtime_python "%s"' % current)
+    assert proc.stdout.strip() == str(expected), (
+        "symlink 的 `..` 必须按**物理**路径解析到 %s，实际拿到: %s"
+        % (expected, proc.stdout.strip())
+    )
+
+
 def test_runner_layout_resolves_sibling_venv(tmp_path):
     """runner 形态的端到端复现：`<root>/aqsp-scheduler-current` + `<root>/venv`。
 
