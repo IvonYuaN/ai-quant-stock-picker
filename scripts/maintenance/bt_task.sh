@@ -56,7 +56,7 @@ log() {
 
 usage() {
     cat <<'EOF'
-Usage: bt_task.sh <daily|intraday|midday|coldstart|walkforward-gate|runner-sync|monitor|news|event-data|status|data-refresh|variant-refresh>
+Usage: bt_task.sh <daily|intraday|midday|coldstart|walkforward-gate|runner-sync|monitor|news|event-data|status|data-refresh|variant-refresh|fetch-runner-artifacts>
 
 BT panel examples:
   /bin/bash /opt/aqsp/scripts/bt_task.sh intraday
@@ -76,6 +76,7 @@ Recommended BT schedule (Asia/Shanghai):
   daily     18:00 Mon-Fri
   coldstart 19:40 Mon-Fri
   data-refresh 15:35 Mon-Fri; bounded raw daily data refresh
+  fetch-runner-artifacts 15:40 daily; pull runner-only artifacts (paper arena, push health)
   variant-refresh 22:30 Mon-Fri; bounded isolated experiment refresh
   walkforward-gate manual/legacy trigger; only dispatches to runner, never computes locally
   runner-sync 00:30 Sat; push prod code+data to compute node (30min before runner's Fri 17:00 UTC gate)
@@ -388,6 +389,31 @@ run_script() {
     return "$runner_exit_code"
 }
 
+# best-effort 变体：脚本用**退出码表达判定结果**（不是失败）时用它。
+#
+# 🔴 为什么需要：`fetch_paper_arena.sh` / `fetch_push_health.sh` 用 exit 2/3 表示
+# 「runner 无产物」「远端比本地旧」—— 这些是**正常判定**，不是故障。若走
+# `run_script`（`set -e` 下 return 非零），整个 cron 条目会被宝塔标红，
+# 久而久之「红」就失去信息量，真正的失败反而被淹没。
+# 真故障（连不上 runner / rsync 失败）仍以 `[WARN]` 行写进日志，供 monitor 抓。
+run_best_effort_script() {
+    local script_path="$1"
+    shift || true
+    if [ ! -f "$script_path" ]; then
+        log "[ERROR] 脚本不存在: $script_path"
+        return 0
+    fi
+    log "开始运行（best-effort）: $script_path $*"
+    set +e
+    /bin/bash "$script_path" "$@" 2>&1 | tee -a "$RUN_LOG"
+    local runner_exit_code=${PIPESTATUS[0]}
+    set -e
+    if [ "$runner_exit_code" -ne 0 ]; then
+        log "[WARN] best-effort 脚本退出码 ${runner_exit_code}（判定结果，不阻断）: ${script_path}"
+    fi
+    return 0
+}
+
 run_python_script() {
     local script_path="$1"
     shift || true
@@ -611,7 +637,24 @@ case "$ACTION" in
         export AQSP_GATE_NOTIFY="false"
         run_script "${PROJECT_ROOT}/scripts/server_status.sh"
         ;;
-    help|-h|--help)
+    fetch-runner-artifacts)
+        # prod→runner 单向回流：把 runner 上**只存在于那台机器**的产物拉回 prod。
+        #
+        # 🔴 为什么必须在 prod 侧定时跑：runner 无连回 prod 的权限
+        # （`Permission denied (publickey)`），只能 prod 主动拉。此前这两个产物
+        # 要么完全没回流（push_health，#662 之前面板上是 404），要么靠手工补。
+        #
+        # 交易日照常跑（15:35 收盘后），非交易日也跑 —— 这两份产物描述的是
+        # 「最近一次状态」，周末拉一次能让页面上的 `age_hours` 保持可信，
+        # 且脚本自带日期单调性守卫（远端更旧不覆盖），重复拉无副作用。
+        export AQSP_RUN_TASK_ID="fetch_runner_artifacts"
+        export AQSP_NOTIFY="false"
+        export AQSP_GATE_NOTIFY="false"
+        sync_code_only
+        # 两个脚本都用 exit 2/3 表达「无产物 / 远端更旧」这类判定，走 best-effort。
+        run_best_effort_script "${PROJECT_ROOT}/scripts/fetch_paper_arena.sh"
+        run_best_effort_script "${PROJECT_ROOT}/scripts/fetch_push_health.sh"
+        ;;    help|-h|--help)
         usage
         ;;
     *)
