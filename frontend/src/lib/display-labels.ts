@@ -71,9 +71,37 @@ const GATE_REASON_LABELS: LabelMap = {
   index_byte_budget: "当天数据量超限，推荐状态没生成",
 };
 
+/**
+ * `walkforward_not_ready:<子码>` → 人话。
+ *
+ * 来源：`src/aqsp/runtime/recommendation_gate.py`。这个码**带参数**
+ * （`stale_78d>35d`），精确匹配表放不下，所以单独解析。
+ *
+ * 🔴 2026-12-08 实测漏了：prod 快照的 `reasons` 里就带着
+ * `walkforward_not_ready:validation_failed_or_missing`，而
+ * `ResearchValidationContext` 的「其他门禁记录」把它**原样印成英文码**。
+ * 未知码透传是刻意设计（界面不撒谎），但已知码没标签就是纯漏翻译。
+ */
+function walkforwardReasonLabel(code: string): string | null {
+  const prefix = "walkforward_not_ready:";
+  if (code === "walkforward_not_ready") return "策略验证未就绪";
+  if (!code.startsWith(prefix)) return null;
+  const detail = code.slice(prefix.length).trim();
+  const stale = /^stale_(\d+)d>(\d+)d$/.exec(detail);
+  if (stale) return `策略验证结果已 ${stale[1]} 天未更新（上限 ${stale[2]} 天）`;
+  const fixed: LabelMap = {
+    validation_failed_or_missing: "策略验证未通过，或还没有验证结果",
+    missing_updated_at: "策略验证缺少更新时间",
+    updated_in_future: "策略验证时间在未来，不可信",
+  };
+  // 子码未知时整串透传（保留可排查性），不要只留前缀 —— 那样会把线索抹掉。
+  return fixed[detail] ?? null;
+}
+
 /** 门禁未放行原因码 → 人话。未知码原样透传（保留可排查性）。 */
 export function gateReasonLabel(code: string | null | undefined): string {
-  return mapOf(code ?? "", GATE_REASON_LABELS, "未记录");
+  const key = (code ?? "").trim();
+  return walkforwardReasonLabel(key) ?? mapOf(key, GATE_REASON_LABELS, "未记录");
 }
 
 /* ------------------------------------------------------- 台账状态分布 */
