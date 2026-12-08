@@ -227,7 +227,11 @@ export function ScreenerPage() {
             </tr>
             {riskContext ? (
               <tr>
-                <td><strong>当前市场面</strong></td>
+                <td>
+                  <strong>当前市场面</strong>
+                  {/* `/api/market-risk` 只有最新快照；历史日期视图里必须显式说它不属于所选日。 */}
+                  {view.isHistorical ? <span className="aq-note">（非 {view.date}）</span> : null}
+                </td>
                 <td>
                   <span className="aq-chip">
                     {RISK_LEVEL_LABEL[riskLevel ?? ""] ?? "未知"}
@@ -235,6 +239,8 @@ export function ScreenerPage() {
                   {" "}趋势20 {formatSignedRatio(riskContext.trend_20)}
                   {" · "}广度 {formatRate(riskContext.breadth)}
                   {" · "}回撤252 {formatSignedRatio(riskContext.drawdown_252)}
+                  {/* as_of 是这份快照的时点；缺失也要明说，不能让人拿页头日期替它背书。 */}
+                  {" "}（截至 {riskContext.as_of || "时点未记录"}）
                 </td>
               </tr>
             ) : (

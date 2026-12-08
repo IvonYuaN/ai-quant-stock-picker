@@ -29,6 +29,7 @@ function pageSource(relative: string): string {
 
 const indices = pageSource("src/pages/IndicesPage.tsx");
 const signals = pageSource("src/pages/SignalsPage.tsx");
+const screener = pageSource("src/pages/ScreenerPage.tsx");
 const risk = pageSource("src/components/aqsp/MarketRiskBanner.tsx");
 const market = pageSource("src/pages/MarketPage.tsx");
 
@@ -268,6 +269,16 @@ export const signalsUnavailableReturnsBeforeDataSections = Boolean(unavailableBl
   && !unavailableBlock![0].includes('aria-label="信号新鲜度"');
 export const signalsUnavailableLabelsPlaceholderZeros =
   signalsPageSource.includes("那些位置的 0 与「无记录」只是占位值");
+
+/**
+ * M29：`/api/market-risk` 只有「库内最新交易日」快照，不按选中日期取数（2026-12-08）。
+ * 策略页历史日期视图页头写着所选日，02 节却有无日期戳的「当前市场面」，
+ * 会被读成那天的市场状态。锁住：必须印 as_of，且历史视图要显式否认属于所选日。
+ */
+export const screenerMarketRiskShowsAsOf = screener.includes("riskContext.as_of")
+  && screener.includes("时点未记录");
+export const screenerMarketRiskMarksHistorical =
+  screener.includes("view.isHistorical ? <span className=\"aq-note\">（非 {view.date}）");
 
 /**
  * M26（监控页失败后仍显示「正在读取」，2026-11-25）。
