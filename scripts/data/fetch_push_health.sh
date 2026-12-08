@@ -9,6 +9,9 @@
 # 消费闭环：拉到 `$DEST`（缺省 = `${RUNTIME_DATA_ROOT}/push_health.json`），
 # `backend/push_health_bridge.py` 默认就读这个路径。
 #
+# 同时顺带回流 `push_failures.jsonl`（跨天失败台账，#728）：`push_health.json`
+# 每天重置，答不出「连续坏了几天」。台账是**可选**产物，缺失不改变退出码。
+#
 # 与影子账户回流的**关键差异**：这份产物的价值是「最近一次状态是什么」，
 # 所以**旧不等于该丢**。
 #   - 远端缺产物 / 结构非法       ⇒ exit 2，保留本地旧文件（不覆盖）；
@@ -147,4 +150,35 @@ fi
 mv -f "$TMP" "$DEST"
 trap - EXIT
 log "✅ 推送健康状态回流完成：${REMOTE_FILE} → ${DEST}（date=${R_DATE}）"
+
+# ── 4) 顺带回流跨天失败台账（#728） ──
+# 🔴 为什么必须单独拉这一份：`push_health.json` **跨天重置**，`fail_count` 永远只是
+# 「今天失败了几次」。11-25 那次企微机器人授权过期，连续 8 个交易日、18 次失败，
+# 每天看起来都只是「今天失败 2 次」—— 所以没人发现。台账是唯一能回答
+# 「连续坏了几天」的东西。
+#
+# 台账是**可选**产物：runner 上可能还没生成（本改动首次部署前就存在）。
+# 因此这里**不改变退出码** —— 没有台账不等于回流失败，更不等于「没有失败」。
+FAIL_LOG_REMOTE="${RUNNER_ROOT}/shortline/push_failures.jsonl"
+FAIL_LOG_DEST="${FAIL_LOG_DEST:-${RUNTIME_DATA_ROOT}/push_failures.jsonl}"
+if [ "${DRY_RUN:-0}" = "1" ]; then
+  log "DRY_RUN=1，跳过台账回流"
+else
+  # 先探存在性：不存在就直接跳过，避免 rsync 报一个会被误读成「失败」的错误。
+  has_log="$($RSYNC_SSH "$RUNNER_HOST" "test -f '$FAIL_LOG_REMOTE' && echo YES || echo NO" 2>/dev/null || echo NO)"
+  if [ "$has_log" != "YES" ]; then
+    log "台账 ${FAIL_LOG_REMOTE} 尚未生成（正常：runner 侧本改动未生效前没有这个文件）"
+  else
+    mkdir -p "$(dirname "$FAIL_LOG_DEST")"
+    TMP_LOG="${FAIL_LOG_DEST}.tmp.$$"
+    if rsync -a -e "$RSYNC_SSH" "${RUNNER_HOST}:${FAIL_LOG_REMOTE}" "$TMP_LOG" 2>/dev/null \
+       && mv -f "$TMP_LOG" "$FAIL_LOG_DEST"; then
+      log "✅ 跨天失败台账回流完成：${FAIL_LOG_REMOTE} → ${FAIL_LOG_DEST}（$(wc -l < "$FAIL_LOG_DEST" | tr -d ' ') 行）"
+    else
+      rm -f "$TMP_LOG"
+      log "[WARN] 台账回流失败；保留本地旧副本（不影响健康状态回流）"
+    fi
+  fi
+fi
+
 exit "$EXIT_OK"

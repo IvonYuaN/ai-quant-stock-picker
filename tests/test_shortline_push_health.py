@@ -31,6 +31,9 @@ import shortline_cloud as sc  # noqa: E402
 def health(tmp_path, monkeypatch):
     path = tmp_path / "push_health.json"
     monkeypatch.setattr(sc, "HEALTH_FILE", path)
+    # 🔴 `_record_health` 现在还会写跨天台账（#728）。不隔离它，测试会往仓库里的
+    # 真实 `research/push_failures.jsonl` 追加行 —— 本地跑一次测试就污染生产台账。
+    monkeypatch.setattr(sc, "FAIL_LOG", tmp_path / "push_failures.jsonl")
     return path
 
 
@@ -218,3 +221,161 @@ def test_every_skip_code_has_a_frontend_label():
     block = ts[start:ts.find("};", start)]
     missing = [code for code in sc.SKIP_CODES if f"{code}:" not in block]
     assert not missing, f"前端缺这些静默原因码的中文标签：{missing}"
+
+
+# --- M36：失败摘要必须可操作（errcode + 完整续期链接） ---------------------
+#
+# 🔴 真实 850003 输出：errcode 在前、help_message（含续期链接）在**尾部**。
+# 按字节截断（`out[:150]`）必然把链接切掉 —— 面板上写着「推送失败」，
+# 却把「怎么修」删了。下面这条样例就是 12-08 实测抓到的那一条。
+
+_WECOM_850003 = """{ "errcode": 850003, "errmsg": "authorization expired, hint: [1796715103286642238117919], from ip: 38.147.170.174, more info at https://open.work.weixin.qq.com/devtool/query?e=850003", "results_json": null, "help_instruction": "...", "help_message": "当前机器人「消息」使用权限已过期\\n若你是智能机器人创建者，可以[点击这里](https://work.weixin.qq.com/ai/aiHelper/authorizationList?from=chat&forceInnerBrowser=1&aibotid=33776999438284667&type=6)重新授权" }"""
+
+
+def test_send_error_summary_keeps_errcode_and_renewal_link():
+    summary = sc._send_error_summary(1, _WECOM_850003)
+    assert "rc=1" in summary
+    assert "errcode=850003" in summary
+    assert "authorization expired" in summary
+    assert "authorizationList" in summary
+    assert "type=6" in summary, "续期链接被截断了"
+    assert len(summary) <= 600
+
+
+def test_send_error_summary_drops_useless_hint_noise():
+    """`hint:` / `from ip:` 是给企微排查用的，对用户没用却占几十字预算。"""
+    summary = sc._send_error_summary(1, _WECOM_850003)
+    assert "hint:" not in summary
+    assert "38.147.170.174" not in summary
+
+
+def test_send_error_summary_falls_back_to_tail_for_plain_text():
+    """解析不出 JSON（traceback 之类）时保留**尾部** —— 原因通常在末尾。"""
+    out = "\n".join(["Traceback (most recent call last):"] + ["  File x"] * 40
+                    + ["urllib.error.URLError: <urlopen error timed out>"])
+    summary = sc._send_error_summary(1, out)
+    assert "URLError" in summary, "尾部的原因被丢了"
+    assert len(summary) <= 600
+
+
+def test_send_failure_records_actionable_error(health, monkeypatch):
+    """端到端：真发一次失败，`last_error` 里必须带着续期链接。"""
+    def _sh(cmd, env=None):
+        if cmd[:2] == ["wecom-cli", "identity"]:
+            return 0, json.dumps({"extra_identity_context":
+                                  "授权真人用户身份\n名字：X\nID：woehjmbAAAWdy6Ek4RyMPBRl7Jrbh9dg\nCLI 调用"})
+        return 1, _WECOM_850003
+
+    monkeypatch.setattr(sc, "_sh", _sh)
+    assert sc.wecom_send("test") is False
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["fail_count"] == 1
+    assert "errcode=850003" in h["last_error"]
+    assert "authorizationList" in h["last_error"], "续期链接被截掉了"
+
+
+# --- #728：跨天失败台账（push_health.json 每天重置，答不出「连续几天」） ----
+
+
+def _log(records):
+    """按 (date, ok) 序列写台账。"""
+    lines = []
+    for i, (d, ok) in enumerate(records):
+        rec = {"date": d, "ts": "%s 10:00:00" % d, "ok": ok}
+        if not ok:
+            rec["error"] = "send rc=1 ｜ errcode=850003"
+            rec["errcode"] = 850003
+        lines.append(json.dumps(rec, ensure_ascii=False))
+    sc.FAIL_LOG.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_failure_streak_counts_days_after_last_success(health):
+    """🔴 核心：`fail_days` 只算**最后一条成功之后**的失败日。
+
+    这正是 11-25 那次的表现：连续 8 个交易日失败，但每天只看 `fail_count`
+    都只是「今天 2 次」。台账把跨天的连续性变成可判读的单一数字。
+    """
+    _log([("2026-11-21", True), ("2026-11-24", True),
+          ("2026-11-25", False), ("2026-11-26", False),
+          ("2026-11-27", False), ("2026-11-28", False)])
+    st = sc.failure_streak()
+    assert st["known"] is True
+    assert st["last_ok_date"] == "2026-11-24"
+    assert st["consecutive_fail_days"] == 4
+    assert st["fail_days"] == ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"]
+    assert st["errcode"] == 850003
+
+
+def test_failure_streak_same_day_multiple_failures_counts_once(health):
+    """一天失败 2 次（盘中 + 收盘）仍是**1 天**，不是 2 天。"""
+    _log([("2026-11-24", True), ("2026-11-25", False), ("2026-11-25", False)])
+    st = sc.failure_streak()
+    assert st["consecutive_fail_days"] == 1
+    assert st["fail_days"] == ["2026-11-25"]
+
+
+def test_failure_streak_resets_after_recovery(health):
+    """恢复之后必须归零 —— 否则一次故障会让 streak 永远涨下去。"""
+    _log([("2026-11-25", False), ("2026-11-26", False), ("2026-11-27", True)])
+    st = sc.failure_streak()
+    assert st["consecutive_fail_days"] == 0, "成功之后没归零"
+    assert st["last_ok_date"] == "2026-11-27"
+
+
+def test_failure_streak_unknown_when_log_missing(health):
+    """🔴 没有台账 ≠ 没有失败。`known=False` 必须与 `0` 可区分（三态铁律）。"""
+    assert not sc.FAIL_LOG.exists()
+    st = sc.failure_streak()
+    assert st["known"] is False
+    assert st["consecutive_fail_days"] == 0
+
+
+def test_record_health_appends_both_outcomes(health):
+    """成功也要落台账 —— 它是「连续失败」的断点，只记失败会让 streak 永不归零。"""
+    sc._record_health(False, "send rc=1 ｜ errcode=850003")
+    sc._record_health(True, "")
+    recs = [json.loads(x) for x in sc.FAIL_LOG.read_text(encoding="utf-8").splitlines()]
+    assert [r["ok"] for r in recs] == [False, True]
+    assert recs[0]["errcode"] == 850003
+    assert sc.failure_streak()["consecutive_fail_days"] == 0
+
+
+def test_failure_log_write_error_does_not_break_push(health, monkeypatch):
+    """台账是辅助证据：它写不进去也不能让推送链路抛异常。"""
+    def _boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(sc, "_append_failure_log", _boom)
+    sc._record_health(True, "")          # 不应抛
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["ok_count"] == 1, "台账失败把健康记录也带走了"
+
+
+def test_failure_log_is_trimmed_to_keep_window(health):
+    """窗口外的行要被裁掉（无限增长会让 runner 磁盘和 rsync 慢慢变重）。"""
+    from datetime import timedelta as _td
+    old = (sc.datetime.now(sc.CST) - _td(days=sc.FAIL_LOG_KEEP_DAYS + 10)).strftime("%Y-%m-%d")
+    new = sc.datetime.now(sc.CST).strftime("%Y-%m-%d")
+    _log([(old, False), (new, True)])
+    sc._trim_failure_log()
+    recs = [json.loads(x) for x in sc.FAIL_LOG.read_text(encoding="utf-8").splitlines()]
+    assert [r["date"] for r in recs] == [new]
+
+
+def test_health_prints_streak(health, tmp_path, monkeypatch, capsys):
+    """`--health` 必须把「连续失败几天」印出来，而不只是「今天失败几次」。"""
+    monkeypatch.setattr(sc, "HERE", tmp_path)
+    (tmp_path / "cron.log").write_text("x\n", encoding="utf-8")
+    _log([("2026-11-24", True), ("2026-11-25", False), ("2026-11-26", False)])
+    assert sc.main(["--health"]) == 0
+    out = capsys.readouterr().out
+    assert "连续失败 2 个交易日" in out, out
+    assert "errcode=850003" in out
+
+
+def test_health_says_unknown_when_no_log(health, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sc, "HERE", tmp_path)
+    (tmp_path / "cron.log").write_text("x\n", encoding="utf-8")
+    assert sc.main(["--health"]) == 0
+    out = capsys.readouterr().out
+    assert "台账尚未建立" in out
+    assert "不等于" in out, "必须说明「无记录」不等于「没失败」"

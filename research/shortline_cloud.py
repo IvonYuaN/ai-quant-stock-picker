@@ -444,6 +444,60 @@ def _save_health(h: dict) -> None:
     HEALTH_FILE.write_text(json.dumps(h, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _send_error_summary(rc: int, out: str) -> str:
+    """把 `wecom-cli` 的失败输出压成一行**带可操作信息**的错误摘要。
+
+    🔴 为什么不能直接 `out[:150]`：`wecom-cli` 的失败 JSON 里 `errcode` 在前、
+    `help_message`（**含续期/修复链接**）在尾部。按字节截断必然把链接切掉 ——
+    实测 850003 只留下 `…more info at https://open.work.`，而真正的
+    「当前机器人「消息」使用权限已过期，点这里续期」整段没了。
+    结果是面板上写着「推送失败」，却把「怎么修」删了（M36）。
+
+    所以先尝试解析 JSON，按 `errcode` + `errmsg` + `help_message` 重组；
+    解析不出来（traceback 之类的纯文本）才退回截断，并保留尾部 ——
+    异常类型/原因通常在末尾，头部多是重复的路径。
+    """
+    head = "send rc=%d" % rc
+    try:
+        start = out.index("{")
+        doc = json.loads(out[start:])
+    except (ValueError, json.JSONDecodeError):
+        doc = None
+    if isinstance(doc, dict):
+        parts = [head]
+        code = doc.get("errcode")
+        if isinstance(code, int) and not isinstance(code, bool):
+            parts.append("errcode=%d" % code)
+        errmsg = doc.get("errmsg")
+        if isinstance(errmsg, str) and errmsg.strip():
+            # errmsg 里的 `hint: [...]` / `from ip:` 是给企微排查用的，
+            # 对用户毫无用处却占几十字 —— 去掉，把预算留给链接。
+            cleaned = re.sub(r",?\s*hint:\s*\[[^\]]*\]", "", errmsg)
+            cleaned = re.sub(r",?\s*from ip:\s*\S+", "", cleaned)
+            cleaned = re.sub(r",?\s*more info at\s*https?://\S+", "", cleaned)
+            cleaned = " ".join(cleaned.strip().strip(",").split())
+            if cleaned:
+                parts.append(cleaned[:100])
+        help_msg = doc.get("help_message")
+        if isinstance(help_msg, str) and help_msg.strip():
+            # help_message 自带换行与 markdown 链接。压成单行便于页面展示，
+            # 但**链接必须完整** —— 截断到一半的 URL 比没有更糟（会点进 404）。
+            flat = " ".join(help_msg.replace("\\n", " ").split())
+            links = re.findall(r"\((https?://[^)\s]+)\)", help_msg)
+            if links:
+                url = links[0]
+                # 先按「不含链接」的正文压，再整段接上链接：这样链接永远完整，
+                # 被牺牲的是正文（它只是说明，链接才是可操作的东西）。
+                lead = flat.split("[")[0].strip() or "见下方链接"
+                parts.append("提示：%s %s" % (lead[:80], url))
+            else:
+                parts.append("提示：" + flat[:160])
+        if len(parts) > 1:
+            return " ｜ ".join(parts)[:600]
+    text = " ".join(out.split())
+    return ("%s: …%s" % (head, text[-260:]))[:600] if text else head
+
+
 def _record_health(ok: bool, reason: str = "") -> None:
     """记录每次推送尝试结果。连续失败说明授权/通道坏了；无推送尝试=今天没信号。"""
     h = _load_health()
@@ -454,8 +508,160 @@ def _record_health(ok: bool, reason: str = "") -> None:
         h["last_error"] = ""
     else:
         h["fail_count"] = int(h.get("fail_count") or 0) + 1
-        h["last_error"] = reason[:200]
+        # 🔴 上限从 200 放宽到 600：`_send_error_summary` 要装下 errcode + errmsg +
+        # **完整的** help_message 链接。这不是「多记日志」，是让失败**可操作** ——
+        # 半截 URL 比没有更糟。
+        h["last_error"] = reason[:600]
     _save_health(h)
+    # 🔴 跨天台账必须**单独**记（见 FAIL_LOG 注释）：`push_health.json` 每天重置，
+    # 「连续几天失败」这个问题在它里面根本没有答案。
+    #
+    # 🔴 这里**必须**自己吞异常，不能指望 `_append_failure_log` 内部那个 `except OSError`：
+    # 台账是辅助证据，而推送是主链路。只要台账这一行出任何问题（磁盘满、权限、
+    # 甚至哪天有人往里面加了一个会抛别的异常的分支），都不能让「推送成功」变成
+    # 「推送抛异常」—— 那会把一个纯观测功能变成故障源。
+    try:
+        _append_failure_log(ok, reason)
+    except Exception as e:  # noqa: BLE001
+        print("[cloud] 失败台账记录失败（不影响推送结果）: %s" % e, file=sys.stderr)
+
+
+# ---------------- 跨天失败台账（#728） ----------------
+# 🔴 为什么不能只靠 `push_health.json`：它跨天会**重置**（`_load_health` 见日期不同就
+# 换新 dict），`fail_count` 永远是「今天失败了几次」。而 11-25 那次企微机器人授权过期，
+# 连续 8 个交易日、18 次失败全部只存在于 runner 的 `cron.log` —— 因为
+#   · 每天看 `push_health.json` 都只是「今天失败 2 次」，看起来像偶发；
+#   · 没有任何程序去数「连续第几天了」；
+#   · 面板上 `fail_count>0` 不区分「今天抖了一下」和「已经坏了一周」。
+# 这两个结论对老大的行动完全不同：前者可以忽略，后者必须去后台续期。
+#
+# 所以另开一份**只追加**的台账：每次推送尝试落一行，跨天累积。它回答的是
+# `push_health.json` 结构上答不出的问题 —— 「连续失败天数」。
+#
+# 为什么不是往 push_health 里加个 `consecutive_fail_days` 字段：那个字段一旦跨天
+# 重置就被清掉，等于没记。累积量必须存在**不重置**的地方。
+FAIL_LOG = HERE / "push_failures.jsonl"
+# 台账保留天数。只为回答「最近是否连续失败」，历史本身没有分析价值；
+# 无限增长会让 runner 磁盘和回流的 rsync 慢慢变重。
+FAIL_LOG_KEEP_DAYS = 120
+
+
+def _append_failure_log(ok: bool, reason: str) -> None:
+    """追加一条推送尝试记录（**成功也记** —— 它是「连续失败」的断点）。
+
+    🔴 成功必须记：判断「连续失败」靠的是**最后一条成功的日期**。若只记失败，
+    恢复之后台账里全是失败行，`consecutive_fail_days` 会一直涨，永远告警。
+
+    写失败一律吞掉异常：台账是辅助证据，不能因为它坏掉而让推送链路报错。
+    """
+    now = datetime.now(CST)
+    rec = {
+        "date": now.strftime("%Y-%m-%d"),
+        "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "ok": bool(ok),
+    }
+    if not ok:
+        rec["error"] = (reason or "")[:600]
+        m = re.search(r"errcode=(\d+)", reason or "")
+        if m:
+            rec["errcode"] = int(m.group(1))
+    try:
+        with FAIL_LOG.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        _trim_failure_log(now)
+    except OSError as e:
+        print("[cloud] 失败台账写入失败（不影响推送）: %s" % e, file=sys.stderr)
+
+
+def _trim_failure_log(now: datetime | None = None) -> None:
+    """把台账裁到最近 FAIL_LOG_KEEP_DAYS 天，窗口外的行整行丢弃。"""
+    now = now or datetime.now(CST)
+    cutoff = (now - timedelta(days=FAIL_LOG_KEEP_DAYS)).strftime("%Y-%m-%d")
+    try:
+        lines = FAIL_LOG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    kept: list[str] = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = str(json.loads(line).get("date") or "")
+        except (ValueError, json.JSONDecodeError):
+            continue          # 坏行直接丢（台账不是审计凭证，不需要保真到坏行）
+        if d >= cutoff:
+            kept.append(line)
+    if len(kept) == len(lines):
+        return
+    try:
+        FAIL_LOG.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def failure_streak() -> dict:
+    """从台账算「连续失败天数」—— `push_health.json` 结构上答不出的那个问题。
+
+    返回::
+
+        {"known": True,
+         "last_ok_date": "2026-11-24" | None,
+         "fail_days": ["2026-11-25", ...],   # 最后一条成功之后的失败日（升序）
+         "consecutive_fail_days": 8,
+         "last_error": "...",                # 最后一条失败的错误摘要
+         "errcode": 850003 | None}
+
+    🔴 「台账不存在」≠「没有失败」：前者 `consecutive_fail_days=0` 但 `known=False`，
+    调用方必须区分 —— 不能把「没有数据」说成「一切正常」（本仓三态铁律）。
+    """
+    out: dict = {
+        "known": False,
+        "last_ok_date": None,
+        "fail_days": [],
+        "consecutive_fail_days": 0,
+        "last_error": "",
+        "errcode": None,
+    }
+    if not FAIL_LOG.exists():
+        return out
+    try:
+        lines = FAIL_LOG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    recs: list[dict] = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except (ValueError, json.JSONDecodeError):
+            continue
+        if isinstance(d, dict) and d.get("date"):
+            recs.append(d)
+    if not recs:
+        return out
+    out["known"] = True
+    # 最后一条成功 = 断点。它之后的失败日才算「连续」。
+    last_ok_idx = -1
+    for i, r in enumerate(recs):
+        if r.get("ok"):
+            last_ok_idx = i
+    if last_ok_idx >= 0:
+        out["last_ok_date"] = str(recs[last_ok_idx].get("date") or "")
+    tail = [r for r in recs[last_ok_idx + 1:] if not r.get("ok")]
+    fail_days: list[str] = []
+    for r in tail:
+        d = str(r.get("date") or "")
+        if d and (not fail_days or fail_days[-1] != d):
+            fail_days.append(d)
+    out["fail_days"] = fail_days
+    out["consecutive_fail_days"] = len(fail_days)
+    if tail:
+        out["last_error"] = str(tail[-1].get("error") or "")
+        out["errcode"] = tail[-1].get("errcode")
+    return out
 
 
 def _record_skip(code: str) -> None:
@@ -513,7 +719,7 @@ def wecom_send(md: str) -> bool:
     ok = '"success": true' in out or '"success":true' in out
     if not ok:
         print("[cloud] wecom send rc=%d: %s" % (rc, out[:300]), file=sys.stderr)
-    _record_health(ok, "" if ok else "send rc=%d: %s" % (rc, out[:150]))
+    _record_health(ok, "" if ok else _send_error_summary(rc, out))
     return ok
 
 
@@ -771,6 +977,24 @@ def main(argv=None) -> int:
         # cron.log 只用来确认文件存在 —— 不再拿行数冒充触发次数。
         if not (HERE / "cron.log").exists():
             print("⚠️ cron.log 不存在：无法核对 cron 是否真的在跑")
+        # 🔴 「今天失败 N 次」不回答「坏了多久」。11-25 那次授权过期连续 8 个交易日，
+        # 每天看到的都只是「今天失败 2 次」，看起来像偶发 —— streak 就是补这个缺口。
+        st = failure_streak()
+        if not st["known"]:
+            print("\n连续失败：台账尚未建立（push_failures.jsonl 不存在或为空）"
+                  "—— 「无记录」不等于「没失败」")
+        elif st["consecutive_fail_days"]:
+            print("\n🔴 连续失败 %d 个交易日（自 %s 起未成功过）：%s ~ %s"
+                  % (st["consecutive_fail_days"],
+                     st["last_ok_date"] or "台账起点",
+                     st["fail_days"][0], st["fail_days"][-1]))
+            if st.get("errcode"):
+                print("   错误码：errcode=%s" % st["errcode"])
+            if st.get("last_error"):
+                print("   最近错误：%s" % st["last_error"])
+        else:
+            print("\n连续失败：0（最近一次推送尝试已成功%s）"
+                  % ("，上次成功 " + st["last_ok_date"] if st["last_ok_date"] else ""))
         return 0
 
     if not (args.force or args.recap or args.dry_run):
