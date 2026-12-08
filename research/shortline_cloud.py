@@ -598,6 +598,17 @@ def build_markdown(det: dict) -> str:
 
     口径说明与「今日各模式」尾部由 `mode_card.render_card` 统一补，
     这里不自己写 footer —— 两张卡各写一套说明，迟早说岔。
+
+    🔴 #666：**不在推送路径，也没有 `is_pushable` 闸门**。盘中出口是
+    `main()` → `mode_card.render_picks_only(picks)`（自带闸门）。本函数渲染的
+    `_row()` 行尾带 `T+1兑现·炸板-X%` 等策略执行口径，而 P1/P2/P6 已全部否证
+    （按可成交的「摸板即买」口径收益为负）。
+
+    **谁要把它接回推送路径（或照着写一个类似的），必须先自己加 `is_pushable`
+    判断，否则重演 #654** —— 把已否证策略当推荐推出去。留着它只为手工排查时
+    更直观（有 池N只 / 新增 vs 观察 两栏），不是给用户看的。
+    `tests/test_shortline_cloud_schedule.py::test_push_path_never_uses_ungated_build_markdown`
+    用源码断言锁住这条接线。
     """
     now = datetime.now(CST).strftime("%H:%M")
     new = det.get("new_hits", [])
