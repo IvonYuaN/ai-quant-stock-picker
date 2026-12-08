@@ -984,9 +984,42 @@ export interface PaperArenaPayload {
 }
 
 
+/** `GET /api/aqsp/push-health` 的 `data`：短线推送出口的健康状态（只读，#662）。
+ *
+ * `available=false` 时三个计数一律 `null` —— **不是 0**。缺失只说明「不知道」，
+ * 渲染成 0 会被读成「今天跑了但一次没推」。
+ * `is_today=false` 表示回流文件是别的日期的，`reason` 里带具体日期。 */
+export interface PushHealthPayload {
+  schema_version: string;
+  available: boolean;
+  /** 空串表示无异常；非空时是给人看的原因（缺失/非今日/损坏）。 */
+  reason: string;
+  /** 后端判定的「今日」（上海时区），用于展示对照。 */
+  today: string;
+  /** 回流文件自述的业务日期；缺失时 `null`。 */
+  date: string | null;
+  /** `date === today`。false 时旧数字不能当今日结论。 */
+  is_today: boolean;
+  ok_count: number | null;
+  fail_count: number | null;
+  skip_count: number | null;
+  /** 静默原因分布，按次数降序；未知码原样透传。 */
+  skip_reasons: { code: string; count: number }[];
+  last_attempt: string | null;
+  last_ok: string | null;
+  last_skip: string | null;
+  last_skip_reason: string | null;
+  last_error: string | null;
+  /** 回流文件的写入时刻（带时区），不是业务时间。 */
+  generated_at: string | null;
+  age_hours: number | null;
+}
+
+
 export const api = {
   performance: () => get<PerformancePayload>("/aqsp/performance"),
   paperArena: () => get<PaperArenaPayload>("/aqsp/paper-arena"),
+  pushHealth: () => get<PushHealthPayload>("/aqsp/push-health"),
   aqspSnapshot: (date?: string, options?: AqspRequestOptions): Promise<AqspSnapshotView> =>
     getEnvelope<AqspSnapshotEnvelope>(
       date ? `/aqsp/snapshot?date=${encodeURIComponent(date)}` : "/aqsp/snapshot",

@@ -4,10 +4,11 @@
 import { useEffect, useState } from "react";
 import { Database } from "lucide-react";
 import { HeroState, LoadingState, SectionHeader, Tag } from "@/components/ui/primitives";
-import { api, type HealthPayload } from "@/lib/api";
+import { api, type HealthPayload, type PushHealthPayload } from "@/lib/api";
 import { useWorkspaceSnapshot } from "@/components/aqsp/useAqspSnapshot";
 import { SnapshotRefreshWarning } from "@/components/aqsp/SnapshotRefreshWarning";
 import { buildDailyView } from "@/lib/daily-view";
+import { buildPushHealthView } from "@/lib/push-health-view";
 import { formatAqspTime } from "@/components/aqsp/useAqspSnapshot";
 
 export function DataPage() {
@@ -15,6 +16,10 @@ export function DataPage() {
   const view = data && !switching ? buildDailyView(data) : null;
   const [health, setHealth] = useState<HealthPayload | null>(null);
   const [healthError, setHealthError] = useState("");
+  // #662：推送出口健康（今日推了什么 / 为什么没推）。与快照解耦 ——
+  // 快照读不到时这一块仍要能显示「runner 未回流」，否则又会退化成「什么都没有」。
+  const [pushHealth, setPushHealth] = useState<PushHealthPayload | null>(null);
+  const [pushHealthError, setPushHealthError] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -27,6 +32,17 @@ export function DataPage() {
     return () => { alive = false; };
   }, []);
 
+  useEffect(() => {
+    let alive = true;
+    api
+      .pushHealth()
+      .then((value) => { if (alive) setPushHealth(value); })
+      .catch((reason: unknown) => {
+        if (alive) setPushHealthError(reason instanceof Error ? reason.message : "读取失败");
+      });
+    return () => { alive = false; };
+  }, []);
+
   if (error && !data) {
     return <div className="aq-page"><HeroState tone="warn" title="读不到研究快照" detail={error} /></div>;
   }
@@ -35,6 +51,7 @@ export function DataPage() {
   }
 
   const source = data.source;
+  const pushView = buildPushHealthView(pushHealth, pushHealthError);
   const universe = data.universe;
   const funnel = universe
     ? [
@@ -153,6 +170,45 @@ export function DataPage() {
           </div>
         ) : null}
         <p className="aq-note">快照生成于 {formatAqspTime(data.generated_at)}</p>
+      </section>
+
+      <section className="aq-section" aria-label="推送状态">
+        <SectionHeader
+          number="04 · 推送状态"
+          title="今日推送出口"
+          description="盘中推荐卡的三种出口：已推 / 刻意静默（附原因）/ 推送失败。静默不是故障。"
+          count={pushHealth?.available ? (pushHealth.date ?? undefined) : "未回流"}
+        />
+        <div className="aq-tag-row">
+          <Tag tone={pushView.tone}>{pushView.headline}</Tag>
+          <Tag>已推 {pushView.counts.ok}</Tag>
+          <Tag>静默 {pushView.counts.skip}</Tag>
+          <Tag>失败 {pushView.counts.fail}</Tag>
+        </div>
+        {pushView.detail ? <p className="aq-note">{pushView.detail}</p> : null}
+        {pushView.skipRows.length > 0 ? (
+          <div className="aq-table-wrap">
+            <table className="aq-table aq-summary-table">
+              <thead>
+                <tr>
+                  <th>静默原因</th>
+                  <th className="aq-num">次数</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pushView.skipRows.map((row) => (
+                  <tr key={row.code}>
+                    <td><strong>{row.label}</strong></td>
+                    <td className="aq-num">{row.count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        {pushHealth?.last_attempt ? (
+          <p className="aq-note">最近一次出口 {pushHealth.last_attempt}</p>
+        ) : null}
       </section>
     </div>
   );

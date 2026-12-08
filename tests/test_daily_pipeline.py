@@ -3570,3 +3570,81 @@ def test_pipeline_includes_paper_arena_pull_before_closing_review() -> None:
     assert idx_review > idx_pull, "回流必须排在收盘复盘之前"
     assert 'env["DEST"] = str(data_root / "paper_arena.json")' in src, \
         "DEST 必须与 paper_arena_bridge.DEFAULT_PATH 同源（data/paper_arena.json）"
+
+
+# ---------------------------------------------------------------------------
+# #662：推送健康回流步骤（best-effort，与影子账户回流同范式）
+# ---------------------------------------------------------------------------
+
+
+def _write_push_health_fetch_script(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    (tmp_path / "scripts" / "fetch_push_health.sh").write_text(
+        "#!/usr/bin/env bash\nexit 0\n", encoding="utf-8"
+    )
+
+
+def test_pull_push_health_step_success_marks_pulled(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """拉到新记录 ⇒ exit_code=0（步骤成功）+ pulled=True。"""
+    daily_pipeline = _load_daily_pipeline_module()
+    _write_push_health_fetch_script(tmp_path)
+    config = _pull_config(tmp_path, daily_pipeline)
+
+    class _FakeProc:
+        returncode = 0
+
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: _FakeProc(), raising=False)
+
+    details = daily_pipeline._step_pull_push_health(config, logging.getLogger("t"))
+    assert details["exit_code"] == 0
+    assert details["pulled"] is True
+    assert details["fetch_exit_code"] == 0
+    assert details["reason"] == "PULLED"
+
+
+def test_pull_push_health_regress_is_not_a_failure(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """🔴 远端比本地旧（exit 3）⇒ 保留本地，但步骤绝不判失败、不阻断跑批。"""
+    daily_pipeline = _load_daily_pipeline_module()
+    _write_push_health_fetch_script(tmp_path)
+    config = _pull_config(tmp_path, daily_pipeline)
+
+    class _FakeProc:
+        returncode = 3
+
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: _FakeProc(), raising=False)
+
+    details = daily_pipeline._step_pull_push_health(config, logging.getLogger("t"))
+    assert details["exit_code"] == 0, "REGRESS 不得让 pull 步骤失败"
+    assert details["pulled"] is False
+    assert details["fetch_exit_code"] == 3
+    assert details["reason"] == "REGRESS"
+
+
+def test_pull_push_health_script_missing_is_not_a_failure(
+    tmp_path: Path,
+) -> None:
+    """脚本不存在 ⇒ 跳过但仍 success（发版漏带脚本时不能阻断跑批）。"""
+    daily_pipeline = _load_daily_pipeline_module()
+    config = _pull_config(tmp_path, daily_pipeline)
+
+    details = daily_pipeline._step_pull_push_health(config, logging.getLogger("t"))
+    assert details["exit_code"] == 0
+    assert details["pulled"] is False
+    assert details["reason"] == "script_missing"
+    assert details["fetch_exit_code"] is None
+
+
+def test_pipeline_includes_push_health_pull_before_closing_review() -> None:
+    """回流必须排在收盘复盘之前，且 DEST 与 bridge 读源同源。"""
+    daily_pipeline = _load_daily_pipeline_module()
+    src = Path(daily_pipeline.__file__).read_text(encoding="utf-8")
+    idx_pull = src.find('("推送健康回流"')
+    idx_review = src.find('("收盘复盘"')
+    assert idx_pull > 0, "交易日管线缺少「推送健康回流」步骤"
+    assert idx_review > idx_pull, "回流必须排在收盘复盘之前"
+    assert 'env["DEST"] = str(data_root / "push_health.json")' in src, \
+        "DEST 必须与 push_health_bridge.DEFAULT_PATH 同源（data/push_health.json）"
