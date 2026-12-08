@@ -1,6 +1,6 @@
 # AQSP 项目现状（Current State）
 
-> **单一事实来源。** 最后核对：2026-12-08（基线 `origin/main` @ `dfc341b2`；**`dfc341b2` 已于 16:50 发布 prod + 16:51 同步 runner**，rollback `8d8f5153`；数据诚实性 #650–#692 + M28–M36，`#662` 推送健康展示面**已于 15:14–15:25 随 `8d8f5153` 发布**；**企业微信通道整体移除、推送改走 Server酱（PR #731）**；**#693 变体刷新连续 5 日失败已修（PR #735）**；研究线 PR #706 已合并）。上次核对：2026-12-08 下午（基线 `origin/main` @ `3625fe09`）。历史核对：2026-12-08 早（基线 `origin/main` @ `95c1bef3`）。历史核对：2026-11-26（`edad4624` / #691（#675/#677/#685 已上线；#688 脚本已部署、cron 待授权；#691 修桥接读错 data root，待部署；#692 修变体刷新假成功）；数据诚实性 #650–#692）、2026-11-25（`ac52147c` / #688）、2026-11-24（`d660a31f` / #620）、2026-09-22（`ab6f5fef` / #173）。
+> **单一事实来源。** 最后核对：2026-12-08 晚（基线 `origin/main` @ `8d01e3fc`；**`bb44c61c` / `8d01e3fc` 均未发布 prod / 未同步 runner** —— prod 与 runner 仍停在 `dfc341b2`，发布须仓主授权；本轮修 runner 日更链路 4 个独立缺陷（PR #737）+ 新增腾讯快照兜底通道（PR #738），并手工补齐 runner 12-07 / 12-08 日线）。上次核对：2026-12-08（基线 `origin/main` @ `dfc341b2`；**`dfc341b2` 已于 16:50 发布 prod + 16:51 同步 runner**，rollback `8d8f5153`；数据诚实性 #650–#692 + M28–M36，`#662` 推送健康展示面**已于 15:14–15:25 随 `8d8f5153` 发布**；**企业微信通道整体移除、推送改走 Server酱（PR #731）**；**#693 变体刷新连续 5 日失败已修（PR #735）**；研究线 PR #706 已合并）。历史核对：2026-12-08 下午（基线 `origin/main` @ `3625fe09`）。历史核对：2026-12-08 早（基线 `origin/main` @ `95c1bef3`）。历史核对：2026-11-26（`edad4624` / #691（#675/#677/#685 已上线；#688 脚本已部署、cron 待授权；#691 修桥接读错 data root，待部署；#692 修变体刷新假成功）；数据诚实性 #650–#692）、2026-11-25（`ac52147c` / #688）、2026-11-24（`d660a31f` / #620）、2026-09-22（`ab6f5fef` / #173）。
 > 本项目由**多个 agent 并行开发**，历史上积累了互相矛盾的阶段文档与任务清单。本文用于回答「**现在到底是什么样**」。
 > 维护规则：本文只写「当前是什么」；历史/过程材料一律下沉 `docs/archive/`，不在此堆叠。
 
@@ -36,6 +36,12 @@
 ## 4. 数据面（`src/aqsp/data/`）
 
 - **行情多源**：`source_factory` = mootdx / 腾讯 / 新浪 / akshare / baostock / efinance / sqlite_db / tdx_vipdoc。
+  🔴 **baostock 服务端已下线**（`public-api.baostock.com` → `114.94.20.42`，全部端口
+  `Connection refused`，两台机器同）⇒ 该源当前**不可用**，任何「baostock 兜底」都补不到数。
+  🔴 **腾讯有两个等价历史 K 线入口**：`web.ifzq.gtimg.cn`（会被 WAF 501）与
+  `proxy.finance.qq.com/ifzqgtimg`（不受影响）。只写一个 = 把整条链路押在某个域名的风控策略上。
+  🔴 **第三条通道**：`qt.gtimg.cn` 实时快照（`scripts/data/backfill_from_qt_snapshot.py`），
+  不受 WAF 影响，收盘后含当日完整 OHLC；GBK + `~` 位置型格式，`[4]` 是**昨收不是开盘**。
 - **事件 / 风险面**（已实现取数 + 测试 + `scripts/fetch_*.py`）：
   - `longhubang.py` 龙虎榜 · `lockup.py` 限售解禁 · `cls_news.py` 财联社快讯 · `concept_board.py` 东财 slist 概念板块 · `dividend_plan.py` 分红送转 · `earnings_forecast.py` 业绩预告 · `suspend_resume.py` 停复牌。
   - **消费方**：`aqsp.features.event_calendar.EventCalendar.from_cache()` **只读** `$AQSP_RUNTIME_DATA_ROOT/pit_cache/*.csv`（`lockup.csv` / `longhubang.csv`，与各 Source 的 `_default_cache_path()` 同规则，不联网）；`strategies/event_driven.py` 经它取真实事件（默认 `enabled=False`）。
@@ -65,6 +71,18 @@
 
 ## 7. 当前进行中
 
+- **runner 日更链路停摆 —— 代码已修（PR #737 → `bb44c61c`）、数据已手工补齐，
+  但「修好的代码」尚未部署到 runner。** 4 个缺陷、根因与验证见 §8 末条。
+  当前**唯一**遗留的数据面单点：baostock 服务端下线（无替代），腾讯一挂就只剩
+  `qt.gtimg.cn` 快照通道（PR #738）。
+  🔴 **别把「runner DB 现在有 12-08 数据」当成链路已恢复** —— 那是手工补的。
+  真正的验收要等 `bb44c61c` + PR #738 部署到 runner 之后，看**下一轮 cron 自然跑通**
+  且 `[DATA FRESH]` 通过。发布属线上变更，须仓主授权。
+- **cron 连续失败无告警 —— 本轮最大未修缺口。** 6 条 exclusion cron 空转 5 个交易日，
+  完全靠人工上机才发现。现有告警（`alert_push_channel.py`）只覆盖推送通道，
+  **定时任务失败没有任何检测**。下次优先做：读 cron.log / 任务日志的「连续 N 次失败」
+  走 `aqsp.notification_runtime`（与 #728 同一套解耦通道思路，且累积量必须存
+  **不跨天重置**的只追加文件）。
 - **#716 催化报告失败态细分 —— 已合并（PR #717 → `3a638be7`，2026-12-08），
   issue 自动关闭。** `load_catalyst_report_artifact()` 原本把 11 种读取失败（缺文件、
   不可读、坏 UTF-8/JSON、非对象、schema 旧、退役源、反序列化失败、日期不符、
@@ -835,6 +853,56 @@
   ⚠️ 手工裸调 `dispatch_variant_refresh.sh`（不设 `AQSP_PROJECT_ROOT`）会因
   `PROJECT_ROOT` 默认 `/opt/aqsp` 而报 `/opt/aqsp/.venv` 不存在 —— 那是**调用方式不对**，
   真实 cron 走 entrypoint（`export AQSP_PROJECT_ROOT=<release>`）无此问题。
+- **🔴 runner 日更链路整体停摆：4 个独立缺陷叠在同一晚（PR #737 → `bb44c61c`，未发布）**。
+  12-08 晚查数据时发现 runner 的 `astocks_raw.db` 12-07 整天 0 行、12-08 只有 2147/5156 只。
+  顺着日志挖出的是**四个互不相干、同时生效**的缺陷，任一个都足以让日更失真：
+  · **① 腾讯主域名被 WAF 拦，没有备用入口。** `web.ifzq.gtimg.cn` 在 runner 上稳定返回
+    `waf.tencent.com/501page.html`（HTTP 501），当天 5155 只全部失败。
+    `proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get` 是**同一份数据的另一个入口**，
+    实测 20/20 成功、字段一致 ⇒ `backfill_from_tencent.py` 改 `API_HOSTS` 元组逐个尝试。
+    🔴 只在**传输层失败**时换域名；`msg=param error` 是数据问题，换域名没用，直接抛。
+    🔴 顺手补了 `node.get("day") or node.get("qfqday")` —— 带 `qfq` 后缀的请求只给
+    `qfqday`、`day` 为 `None`，只读 `day` 会**静默返回空列表**，被上层当成「这只票没数据」。
+  · **② baostock 兜底脚本路径永远找不到。** `daily_update_pipeline._bs_gap_fill()` 只在
+    `scripts/data/` 下找 `backfill_mid_gaps_bs.py`，而它一直在 `research/` ⇒ 永远 `not exists`
+    ⇒ 打一行 `[warn] 缺少 ...` 就 return，**兜底形同虚设**。当天本该由它补 2120/5267 行，
+    结果覆盖率闸门报 ❌，而真正原因只在一行 warn 里。改为 `scripts_dir → 仓库根 research/` 两处探测。
+  · **③ 6 条 exclusion cron 硬编码某个 release sha，空转 5 个交易日。** runner crontab 里
+    `exclusion_paper_sleeve*` 6 条写死 `fc54fea720...`，该 release 被替换后从 12-01 起每天
+    `can't open file '.../research/exclusion_paper_sleeve.py'`，**日志只追加报错、没有任何告警**。
+    真机改为 `aqsp-scheduler-current` 软链（备份 `crontab.bak.20261208_hardcoded_sha`），
+    `research/setup_exclusion_cron.sh` 同步改 —— 那里就是硬编码的源头。
+  · **④ 发版不校验 cron 引用的脚本存在。** `runner_code_sync.sh` 新增一段：切 `current` 前
+    收集 crontab 里所有 `aqsp-scheduler-current/` 相对路径，任一新 release 内不存在就
+    `CRON_SCRIPT_MISSING:` + `exit 5` 拒绝切换。真机双向验证（正常 → `OK cron-scripts` 6 个路径；
+    插入假路径 → 报缺并拒绝）。
+  🔴 **教训**：这四条没有一条是「代码写错」，全是「**默认路径/默认域名/默认假设在环境变化后
+  不再成立，而失效表现为静默**」。跟数据诚实性主线完全同构，只是发生在调度层。
+- **baostock 服务端已下线（无替代，通道实质空缺）**：`public-api.baostock.com` →
+  `114.94.20.42`，端口 `10030/10031/80/443` 在 **runner 与 prod 两台机器全部 `Connection refused`**。
+  不是网络策略问题，是对端没了。⇒ 缺陷 ② 的「兜底」即便路径修对也补不到数。
+  **这是当前数据面唯一的单点依赖**：腾讯一挂就只剩快照通道。
+- **第三条通道：`qt.gtimg.cn` 实时快照（PR #738 → `8d01e3fc`，已合并未发布）**。
+  `scripts/data/backfill_from_qt_snapshot.py`：`qt.gtimg.cn/q=<sym>` 是 GBK、`~` 分隔的
+  位置型格式，**不受 WAF 影响**，收盘后返回当日完整 OHLC。
+  · 下标（0-based，用 `sz000001` 已知值逐个对照过）：`[3]`收 `[4]`昨收 `[5]`开 `[6]`量(手)
+    `[30]`时间戳 `[33]`高 `[34]`低。**`[4]` 是昨收不是开盘** —— 错位一格就全盘皆错。
+  · 🔴 **必须核对快照日期**：快照是「最新一根」，调用时点跨了交易日就会拿到**别的日期**的数据，
+    静默写进去会污染那一天。`parse_snapshot()` 用 `[30]` 前缀比对 `expect_date`，不符返回 `None`。
+  · 🔴 停牌时 OHLC 可能为 0 ⇒ `close<=0 or open<=0` 直接拒写。
+  · 并发敏感：实测 8 并发触发 501，`DEFAULT_WORKERS = 3` 稳定。
+  · 真机效果：912 只待补 → **911 只成功**，唯一失败 `603778.SH` 停牌。
+  · 数据准确性对照：`sz000001` 开 12.16 / 高 12.35 / 低 12.08 / 收 12.19 / 量 140808500，
+    与 fqkline 逐字一致。
+- **runner 12-07 / 12-08 日线已手工补齐（2026-12-08 晚）**：
+  `20261207` 0 → 5156 行、`20261208` 2147 → 5155 行（差 1 只为停牌 `603778.SH`），
+  `close IS NULL` 计数 0；`[DATA FRESH] expected_last_trading_day=2026-12-07
+  db_max=2026-12-08 behind_by_calendar_days=-1`。DB 备份
+  `/opt/aqsp-runner/data/astocks_raw.db.bak.20261208`（628M）。
+  ⚠️ 这是**手工补数据**，不是链路已修 —— 链路修复（`bb44c61c` + PR #738）**尚未部署到 runner**。
+- **cron 失败无告警（本轮暴露，未修）**：缺陷 ③ 空转 5 个交易日完全靠人工上机才看到。
+  现有告警只覆盖**推送通道**（#728），**定时任务连续失败没有任何检测**。
+  这是本轮留下的最大缺口，下次优先做。
 
 **`outputs/`（阶段产物）**
 - 属本地工作区产物，`outputs/` 已被 `.gitignore`；不在仓库历史中，按需本地清理即可。
