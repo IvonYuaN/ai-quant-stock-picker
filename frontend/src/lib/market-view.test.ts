@@ -423,4 +423,20 @@ export const sectorFlowHeadTailContract = {
     const { top, bottom } = sectorFlowHeadTail([]);
     return top.length === 0 && bottom.length === 0;
   })(),
+  /* ---- M31：后端自报的取数失败必须能透到页面，不能被当成「今天没数据」 ---- */
+  upstreamFailureIsExposed: (() => {
+    const view = buildMarketView({
+      // 后端在失败时返回空对象（HTTP 仍 200），这里按「没有可用情绪数据」喂 null。
+      emotion: null,
+      emotionUnavailableReason: "涨停池取数失败（20260801）：东财 push2ex 未返回",
+    });
+    return (
+      view.emotion === null &&
+      view.unavailableReasons.emotion === "涨停池取数失败（20260801）：东财 push2ex 未返回"
+    );
+  })(),
+  healthyEmptyHasNoUpstreamFailure: (() => {
+    const view = buildMarketView({ emotion: null });
+    return view.emotion === null && view.unavailableReasons.emotion === undefined;
+  })(),
 };

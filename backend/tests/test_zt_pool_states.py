@@ -101,7 +101,11 @@ def test_emotion_stops_backtracking_on_fetch_failure(monkeypatch) -> None:
     """
     dates = _stub(monkeypatch, lambda endpoint, date: None)
 
-    assert market._emotion() == {}
+    payload = market._emotion()
+    # M31：取数失败必须自报原因，不能只回空对象（否则前端会写「非交易日或盘前」）。
+    assert payload and "unavailable_reason" in payload
+    assert "涨停池" in payload["unavailable_reason"]
+    assert "zt_count" not in payload
     assert len(dates) == 1
     assert dates[0][0] == "getTopicZTPool"
 
@@ -125,8 +129,8 @@ def test_emotion_backtracks_on_genuine_empty_day(monkeypatch) -> None:
     assert payload["date"] != seen[0][:4] + "-" + seen[0][4:6] + "-" + seen[0][6:]
 
 
-def test_emotion_returns_empty_when_dt_pool_fails(monkeypatch) -> None:
-    """跌停池取不到 ⇒ 整块「未返回」，不拿「跌停 0 家」冒充。"""
+def test_emotion_reports_reason_when_dt_pool_fails(monkeypatch) -> None:
+    """跌停池取不到 ⇒ 整块「未返回」，不拿「跌停 0 家」冒充，并自报原因。"""
 
     def handler(endpoint, date):
         if endpoint == "getTopicDTPool":
@@ -136,10 +140,17 @@ def test_emotion_returns_empty_when_dt_pool_fails(monkeypatch) -> None:
         return []
 
     _stub(monkeypatch, handler)
-    assert market._emotion() == {}
+
+    payload = market._emotion()
+    # M31：不返回计数（不冒充 0），但必须自报原因，否则前端只能写「非交易日或盘前」。
+    assert "dt_count" not in payload
+    assert "zt_count" not in payload
+    assert "跌停池" in payload["unavailable_reason"]
+    # 炸板池是好的，不能被一起说成失败。
+    assert "炸板池" not in payload["unavailable_reason"]
 
 
-def test_emotion_returns_empty_when_zb_pool_fails(monkeypatch) -> None:
+def test_emotion_reports_reason_when_zb_pool_fails(monkeypatch) -> None:
     def handler(endpoint, date):
         if endpoint == "getTopicZBPool":
             return None
@@ -148,7 +159,12 @@ def test_emotion_returns_empty_when_zb_pool_fails(monkeypatch) -> None:
         return []
 
     _stub(monkeypatch, handler)
-    assert market._emotion() == {}
+
+    payload = market._emotion()
+    assert "zb_count" not in payload
+    assert "zt_count" not in payload
+    assert "炸板池" in payload["unavailable_reason"]
+    assert "跌停池" not in payload["unavailable_reason"]
 
 
 def test_emotion_keeps_counts_when_yzt_pool_fails(monkeypatch) -> None:

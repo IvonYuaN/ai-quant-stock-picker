@@ -45,6 +45,11 @@ export async function loadMarketSections(
         const payload = value as TurnoverTop | null;
         input.turnover = payload?.stocks ?? [];
         input.turnoverUpdated = payload?.updated ?? "";
+      } else if (key === "emotion") {
+        // 后端在涨停池/炸板池取不到时返回 200 + {}，只有这个字段能说明"是源失败"。
+        const payload = value as { unavailable_reason?: string } | null;
+        input.emotion = value as never;
+        input.emotionUnavailableReason = payload?.unavailable_reason ?? "";
       } else {
         input[key] = value as never;
       }

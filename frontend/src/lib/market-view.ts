@@ -18,6 +18,7 @@ import type {
   TurnoverStock,
 } from "./api";
 import type { Tone } from "./daily-view";
+import type { MarketSection } from "./market-load";
 import { asArray } from "./safe";
 
 /* ------------------------------------------------------------------ 视图类型 */
@@ -148,6 +149,16 @@ export interface MarketView {
   /** 行业榜供应商行情时点；未提供 f124 时留空，不用 API 取数时间代替。 */
   industryUpdated: string;
   updated: string;
+  /**
+   * 🔴 后端**明确说「取数失败」**的板块（不是「接口 404」也不是「今天真没数据」）。
+   *
+   * 背景：`/api/market/emotion` 在涨停池取不到、炸板/跌停池取不到时都 `return {}`，
+   * HTTP 仍是 200。`useMarketData` 的 `failedSections` 只认接口抛错，这类「200 + 空载荷」
+   * 落不到它头上，页面就直接走 `EmptyState`，写着「非交易日或盘前常见」——
+   * 把源故障说成正常态。后端能说清原因的（目前只有 emotion 的 `unavailable_reason`）
+   * 在这里透出，页面据此换成「取数失败」而不是「没有数据」。
+   */
+  unavailableReasons: Partial<Record<MarketSection, string>>;
 }
 
 export interface MarketInput {
@@ -155,6 +166,8 @@ export interface MarketInput {
   global?: readonly GlobalIndex[];
   overview?: MarketOverview | null;
   emotion?: ShortTermEmotion | null;
+  /** `/api/market/emotion` 自报的取数失败原因（空 = 后端没说失败）。 */
+  emotionUnavailableReason?: string;
   turnover?: readonly TurnoverStock[];
   /** turnover 接口自带的**数据时间**（W3 证据链：榜单逐块标注数据日期）。 */
   turnoverUpdated?: string;
@@ -363,6 +376,9 @@ export function buildMarketView(input: MarketInput): MarketView {
       ...asArray<IndustryRow>(input.industry?.bottom),
     ]),
     updated: input.overview?.updated ?? "",
+    unavailableReasons: input.emotionUnavailableReason
+      ? { emotion: input.emotionUnavailableReason }
+      : {},
   };
 }
 
