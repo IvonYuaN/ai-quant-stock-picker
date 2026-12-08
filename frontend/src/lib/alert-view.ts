@@ -89,6 +89,8 @@ export function normalizeAlerts(raw: unknown): AlertData {
       checked: asArray<unknown>(check.checked).map((item) => asString(item)),
       skipped: asArray<unknown>(check.skipped).map((item) => { const row = asRecord(item); return { symbol: asString(row.symbol), level: asString(row.level), reason: asString(row.reason) }; }),
     } : null,
+    // 🔴 只认 `true`：缺字段是「旧后端」，不是「损坏」。别把 undefined 当损坏报给用户（M34）。
+    check_state_damaged: record.check_state_damaged === true,
   };
 }
 

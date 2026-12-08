@@ -730,6 +730,12 @@ export interface AlertData {
   open_count: number;
   last_checked_at?: string | null;
   last_check?: RiskCheckCoverage | null;
+  /**
+   * 事件簿的「最近检查」状态不可信（文件损坏，或被损坏后重写过）。
+   * 🔴 为 true 时 `last_checked_at` 的 `null` **不代表「从未检查」** —— 那是
+   * 「不知道」。页面必须说「检查状态未知」，不能印「尚未检查」（M34）。
+   */
+  check_state_damaged?: boolean;
 }
 export interface RiskCheckCoverage {
   checked: string[];

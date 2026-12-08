@@ -998,7 +998,7 @@ def alerts_list(
         status=status or None, symbol=symbol or None
     )
     open_count = sum(1 for e in events if e.get("status") == "OPEN")
-    return {"data": {"events": events, "open_count": open_count, "last_checked_at": alert_events.last_checked_at(), "last_check": alert_events.last_check()}}
+    return {"data": {"events": events, "open_count": open_count, "last_checked_at": alert_events.last_checked_at(), "last_check": alert_events.last_check(), "check_state_damaged": alert_events.check_state_damaged()}}
 
 
 class AlertReviewPlanIn(BaseModel):
