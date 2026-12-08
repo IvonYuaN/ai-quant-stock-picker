@@ -51,6 +51,7 @@ import market
 import myreports as mr
 import paper_arena_bridge
 import performance_bridge
+import push_health_bridge
 import source_health
 import tenant as _tenant
 import watchlist
@@ -2628,6 +2629,48 @@ def aqsp_paper_arena():
     否则前端显示和账本会分叉。产物缺失时 `available=false`，绝不返回 0 冒充结果。
     """
     return {"data": paper_arena_bridge.payload()}
+
+
+@app.get(
+    "/api/aqsp/push-health",
+    tags=["AQSP 研究"],
+    summary="短线推送健康状态（今日推了什么 / 为什么没推）",
+    description="""
+返回 runner 回流的推送出口健康状态（只读）。
+
+## 这是什么
+
+盘中推荐卡每轮要么**推送成功**、要么**刻意静默**（附原因码）、要么**推送失败**。
+三种出口都记在 runner 的 `shortline/push_health.json`，由 `#656` 引入、
+本端点负责让它有展示面（`#662`）。
+
+## 为什么必须有这一页
+
+`#654` 让推荐类推送只推已过门模式，当前 6 个模式 **0 个过门** ⇒ 盘中「今日推荐」
+会长期静默。对用户来说，「静默」和「系统挂了」原本长得一模一样 —— 他能观察到的
+只有「没收到消息」。三态必须可区分：
+
+- `ok_count` > 0：已推；
+- `skip_count` > 0 且 `skip_reasons` 有值：**刻意**静默，附原因分布；
+- `fail_count` > 0：通道坏了，`last_error` 给原因。
+
+## 判读铁律
+
+- `available=false` 时计数一律为 `null`，**不是 0**：缺失只说明「不知道」，
+  渲染成 0 会被读成「今天跑了但没推」。
+- `is_today=false` 表示回流文件是**别的日期**的，`reason` 里带具体日期。
+  昨天的成功不是今天的证据。
+- 静默 ≠ 故障。`no_pushable`（有成交但模式都不过门）是系统正常的证明，
+  不是要人去修的告警。
+    """,
+)
+def aqsp_push_health():
+    """推送出口健康状态（只读）。
+
+    数字全部由 runner 侧 `research/shortline_cloud.py` 写，这里不做二次统计；
+    产物缺失/损坏/非今日时显式说明，绝不返回 0 冒充「今日 0 次推送」。
+    """
+    return {"data": push_health_bridge.payload()}
 
 
 _DASHBOARD_CACHE: dict = {}  # key="dashboard_metrics" -> (ts, data)

@@ -367,3 +367,17 @@ export const directionToneSitesUseChangeClass = [
   "src/pages/SignalsPage.tsx",
   "src/pages/InfoStreamPage.tsx",
 ].every((file) => pageSource(file).includes("changeClass("));
+
+/**
+ * 推送状态（#662）：数据页必须走 `buildPushHealthView`，不得自己把 null 折成 0。
+ *
+ * 与上面同构：helper 的六态测试在 `push-health-view.test.ts`，但「页面是否真的用了
+ * helper」只能靠源码断言守。有人把 `pushView.counts.ok` 改回 `pushHealth.ok_count ?? 0`，
+ * helper 测试照样绿，页面又开始把「没数据」画成「0 次推送」。
+ */
+const dataPage = pageSource("src/pages/DataPage.tsx");
+
+export const dataPageUsesPushHealthView = dataPage.includes("buildPushHealthView(");
+export const dataPageRendersPushCounts = dataPage.includes("pushView.counts.ok");
+export const dataPageDoesNotFallbackPushCountsToZero =
+  !/pushHealth\.(ok_count|fail_count|skip_count)\s*\?\?\s*0/.test(dataPage);

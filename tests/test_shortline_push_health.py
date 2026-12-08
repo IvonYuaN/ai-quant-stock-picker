@@ -167,3 +167,24 @@ def test_health_reports_exact_exit_counts_not_log_line_count(health, monkeypatch
 
     assert "今日推送出口 10 次（成功 2 / 失败 1 / 静默 7）" in out, out
     assert "cron 触发" not in out, "别再拿日志行数冒充触发次数：%s" % out
+
+
+# --- 跨语言守卫：Python 的 SKIP_CODES 必须在前端标签表里全部有对应 ---------
+
+
+def test_every_skip_code_has_a_frontend_label():
+    """新增静默原因码时，前端 `display-labels.ts` 必须同步。
+
+    🔴 没有这条守卫的后果：Python 加一个 `no_liquidity` 码，页面会把它原样印成
+    英文码（`display-labels.ts` 的未知码透传是刻意设计，不是兜底）—— 用户看到
+    「no_liquidity 3」比看到「未归类 3」更糟。这是纯字符串漂移，任何单侧测试
+    都查不出来，只能跨文件比对。
+    """
+    ts = (Path(__file__).resolve().parents[1]
+          / "frontend" / "src" / "lib" / "display-labels.ts").read_text(encoding="utf-8")
+    marker = "const SKIP_REASON_LABELS: LabelMap = {"
+    start = ts.find(marker)
+    assert start > 0, "前端缺少 SKIP_REASON_LABELS 映射表"
+    block = ts[start:ts.find("};", start)]
+    missing = [code for code in sc.SKIP_CODES if f"{code}:" not in block]
+    assert not missing, f"前端缺这些静默原因码的中文标签：{missing}"

@@ -737,6 +737,72 @@ def _step_pull_paper_arena(
     return _ok(verdict, rc, rc == 0)
 
 
+def _step_pull_push_health(
+    config: PipelineConfig, logger: logging.Logger
+) -> dict[str, Any]:
+    """best-effort：单向 pull runner 的推送健康状态，供 `/api/aqsp/push-health` 消费。
+
+    🔴 #662：`#654` 之后推荐类推送只推已过门模式，当前 0 个模式过门 ⇒ 盘中
+    「今日推荐」长期静默。静默原因只写在 runner 的 `push_health.json`，
+    面板上没有展示面 ⇒ 用户分不清「刻意静默」和「系统挂了」。本步骤补回流。
+
+    红线：本步骤绝不阻断跑批。退出码 0/1/2/3（拉取 / 连不上 / 无新结果 /
+    远端比本地旧）都只记录、不判失败 —— 失败时脚本保留本地旧文件，绝不覆盖。
+    """
+    import subprocess
+
+    logger.info("  拉取 runner 推送健康状态（best-effort，不阻断）")
+    script = config.project_root / "scripts" / "fetch_push_health.sh"
+    if not script.exists():
+        logger.info("  fetch_push_health.sh 不存在（%s），跳过回流", script)
+        return {
+            "exit_code": 0,
+            "pulled": False,
+            "reason": "script_missing",
+            "fetch_exit_code": None,
+        }
+
+    data_root = _runtime_data_root(config.project_root)
+    env = dict(os.environ)
+    # 与 backend/push_health_bridge.py 的 DEFAULT_PATH 写读同源
+    env["DEST"] = str(data_root / "push_health.json")
+
+    def _ok(reason: str, fetch_rc: int | None, pulled: bool) -> dict[str, Any]:
+        logger.info("  推送健康回流判定 %s（fetch_exit_code=%s），不阻断", reason, fetch_rc)
+        return {
+            "exit_code": 0,
+            "pulled": pulled,
+            "reason": reason,
+            "fetch_exit_code": fetch_rc,
+        }
+
+    try:
+        proc = subprocess.run(
+            ["bash", str(script)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=env,
+            cwd=str(config.project_root),
+            timeout=120,
+        )
+        rc = proc.returncode
+    except subprocess.TimeoutExpired:
+        logger.warning("  推送健康回流超时（>120s），保留本地旧产物，不阻断")
+        return _ok("timeout", None, False)
+    except Exception as exc:
+        logger.warning("  推送健康回流异常：%s（保留本地旧产物，不阻断）", exc)
+        return _ok("exception", None, False)
+
+    verdict = {
+        0: "PULLED",
+        1: "RUNNER_UNREACHABLE",
+        2: "NO_RESULT",
+        3: "REGRESS",
+    }.get(rc, f"UNKNOWN_{rc}")
+    return _ok(verdict, rc, rc == 0)
+
+
 def _step_refresh_risk_datasources(
     config: PipelineConfig, logger: logging.Logger
 ) -> dict[str, Any]:
@@ -1441,8 +1507,9 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
         # #684：`/api/aqsp/paper-arena` 读的 data/paper_arena.json 由 runner 每日 15:10
         # 生成；必须在这里回流，否则 Web 一直显示发版时的旧快照。同 IC 回流，best-effort。
         ("影子账户回流", lambda: _step_pull_paper_arena(config, logger)),
-        # #684：`/api/aqsp/paper-arena` 读的 data/paper_arena.json 由 runner 每日 15:10
-        # 生成；必须在这里回流，否则 Web 一直显示发版时的旧快照。同 IC 回流，best-effort。
+        # #662：`/api/aqsp/push-health` 读的 data/push_health.json 同样来自 runner；
+        # 不回流的后果是面板上「今日为什么没推」永远没有答案。同 IC 回流，best-effort。
+        ("推送健康回流", lambda: _step_pull_push_health(config, logger)),
         ("收盘复盘", lambda: _step_closing_review(config, logger)),
         ("自适应学习", lambda: _step_adaptive_learning(config, logger)),
         ("策略自进化", lambda: _step_auto_evolution(config, logger)),

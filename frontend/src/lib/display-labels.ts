@@ -159,3 +159,22 @@ const ROLE_LABELS: LabelMap = {
 export function roleLabel(code: string | null | undefined): string {
   return mapOf(code ?? "", ROLE_LABELS, "—");
 }
+
+/* ------------------------------------------------------- 推送静默原因 */
+
+// 来源：`research/shortline_cloud.py` 的 `SKIP_CODES`（**固定枚举**）。
+// 🔴 只允许这些码进 `push_health.json`；这里漏一个，页面就会把「有成交但模式都
+// 不过门」显示成一个原始英文码。`tests/test_shortline_push_health.py` 有一条
+// 跨语言守卫：Python 里每新增一个码，这个映射必须同步，否则测试转红。
+const SKIP_REASON_LABELS: LabelMap = {
+  no_signal: "本轮无新触板、也无新模式信号",
+  no_fill: "今日无成交",
+  no_pushable: "有成交，但模式全部未过门/已否证",
+  duplicate: "内容与上次推送相同",
+  other: "未归类",
+};
+
+/** 推送静默原因码 → 中文。未知码原样透传（后端新增码时界面至少不撒谎）。 */
+export function skipReasonLabel(code: string | null | undefined): string {
+  return mapOf(code ?? "", SKIP_REASON_LABELS, "未归类");
+}
