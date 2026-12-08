@@ -109,7 +109,8 @@ def test_silence_reason_distinguishes_no_fill_from_no_pushable():
 def test_skip_codes_are_a_fixed_enum():
     """守卫：原因码必须固定 —— 自由文本会把 health JSON 变成第二份日志。"""
     assert set(sc.SKIP_CODES) == {
-        "no_signal", "no_fill", "no_pushable", "duplicate", "other"}
+        "no_signal", "no_fill", "no_pushable", "duplicate",
+        "detection_failed", "other"}
     assert all(isinstance(v, str) and v for v in sc.SKIP_CODES.values())
 
 
@@ -129,6 +130,35 @@ def test_main_records_no_signal_when_nothing_happened(health, monkeypatch):
     assert sc.main(["--force"]) == 0
     h = json.loads(health.read_text(encoding="utf-8"))
     assert h["skip_reasons"] == {"no_signal": 1}
+
+
+def test_main_distinguishes_detection_failure_from_no_signal(health, monkeypatch):
+    """🔴 M35：检测抛异常时 `det` 也是 `{}`，与「检测成功但没信号」同形。
+
+    原来两者一起落到 `_record_skip("no_signal")` ⇒ 取数失败在面板上被记成
+    「本轮无新触板、也无新模式信号」。cron.log 实测发生过（urllib traceback，
+    网络抖动导致 detection rc=1）。取数失败被说成确实为空，与 #716 / M28–M34 同构。
+    """
+    _stub_main(monkeypatch)
+
+    def _boom():
+        raise RuntimeError("detection rc=1: URLError(timed out)")
+
+    monkeypatch.setattr(sc, "run_detection", _boom)
+    assert sc.main(["--force"]) == 0
+    h = json.loads(health.read_text(encoding="utf-8"))
+    assert h["skip_reasons"] == {"detection_failed": 1}
+    assert "no_signal" not in h["skip_reasons"], "取数失败被记成了「确实没信号」"
+    assert h["fail_count"] == 0, "检测失败不该算成推送失败（通道没坏）"
+
+
+def test_detection_failure_code_has_its_own_label(health, monkeypatch):
+    """跨语言守卫：新码必须在前端有中文标签，否则页面印原始英文码。"""
+    assert "detection_failed" in sc.SKIP_CODES
+    label = sc.SKIP_CODES["detection_failed"]
+    assert "未知" in label and "不等于" in label, (
+        "标签必须明写「未知」并否证「没有信号」，否则读者仍会当成确实为空")
+    assert label != sc.SKIP_CODES["no_signal"]
 
 
 def test_main_records_no_pushable_when_all_modes_are_unproven(health, monkeypatch):

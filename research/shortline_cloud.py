@@ -415,6 +415,7 @@ SKIP_CODES = {
     "no_fill": "今日无成交",
     "no_pushable": "有成交，但模式全部未过门/已否证",
     "duplicate": "内容与上次推送相同",
+    "detection_failed": "本轮检测取数失败，信号未知（不等于没有信号）",
     "other": "未归类",
 }
 
@@ -789,9 +790,16 @@ def main(argv=None) -> int:
         close_ok = arena_close()
 
     det = {}
+    detection_error = ""
     try:
         det = run_detection()
     except Exception as e:
+        # 🔴 这里必须留一个标记。下面 `not det.get("new_hits")` 对「异常后 det 仍是 {}」
+        # 和「检测成功但确实没有新信号」是**同一个表达式**，两者会一起落到
+        # `_record_skip("no_signal")`。于是网络抖动取数失败，在健康面板上被记成
+        # 「本轮无新触板、也无新模式信号」—— 取数失败被说成确实没信号，
+        # 与 #716 / M28–M34 同构。cron.log 实测已发生过（urllib traceback）。
+        detection_error = str(e)[:150]
         print("[cloud] 检测失败（继续跑 arena 时点）: %s" % e, file=sys.stderr)
 
     ran_phases: list[tuple[str, dict]] = []
@@ -815,8 +823,15 @@ def main(argv=None) -> int:
         md += ledger_line
     else:
         if not det.get("new_hits") and not ran_phases:
-            _record_skip("no_signal")
-            print("[cloud] 本轮既无新增触板、也无新模式信号，不推", file=sys.stderr)
+            # 🔴 检测抛异常时 `det` 也是 `{}`，与「检测成功但没有新信号」同形。
+            # 必须先判异常，否则取数失败会被记成「确实没信号」（见 detection_error 处注释）。
+            if detection_error:
+                _record_skip("detection_failed")
+                print("[cloud] 检测失败且本轮无时点信号，按「信号未知」静默（不是没有信号）",
+                      file=sys.stderr)
+            else:
+                _record_skip("no_signal")
+                print("[cloud] 本轮既无新增触板、也无新模式信号，不推", file=sys.stderr)
             return 0
         # 🔴 2026-11-23 老大点名：「通知太多废话，还是只通知打板其他策略完全没有」。
         # 触发仍靠新信号，但推送内容换成**六模式今天买了什么**——
