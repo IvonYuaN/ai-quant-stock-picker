@@ -347,10 +347,22 @@ def get_overview() -> dict:
     """市场情绪 + 板块资金（含缓存）。资金轮动由前端从 sectors 头尾取。"""
 
     def build():
+        emotion = get_short_term_emotion()
+        sentiment = _sentiment(emotion)
         return {
             # #417：emotion 与 sentiment 都要用东财涨停池 ⇒ overview 一次构建里
             # 把 emotion 传进去，池子只打一遍（get_short_term_emotion 自带 5min 缓存）。
-            "sentiment": _sentiment(get_short_term_emotion()),
+            "sentiment": sentiment,
+            # 🔴 宽度失败时 `_sentiment()` 会**静默丢掉** `unavailable_reason`
+            # （它只挑白名单字段），页面只剩「涨跌家数未返回」—— 于是「全A逐只行情取不到」
+            # 和「非交易时段确实没宽度」被读成同一件事（M32，与 #716 / M30 / M31 同构）。
+            # 这里显式自报原因：只在「宽度确实失败」时写，涨停池的原因不重复一遍
+            # （emotion 区块自己会说）。
+            "sentiment_unavailable_reason": (
+                str(emotion.get("unavailable_reason") or "")
+                if not _valid_breadth(sentiment)
+                else ""
+            ),
             "sectors": _sectors(),
             "updated": datetime.now(BEIJING).strftime("%Y-%m-%d %H:%M"),
         }

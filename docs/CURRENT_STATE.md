@@ -666,6 +666,16 @@
   → `MarketPage.section()` 在 `200 + 空载荷` 时渲染「此项取数失败：<原因>」，
   emotion 空态文案改写为「连续回溯 8 个自然日，涨停池都成功返回但为空」。
   后端 5 条 + 前端 2 条契约，反向验证均转红归位。同样不进今晚 `668532a2` release。
+- **市场宽度失败原因在 `_sentiment()` 里被静默丢掉（M32，已修）**：`_sentiment()` 的宽度分支
+  只挑白名单字段（`up/down/flat/zt/dt/date/...`），涨停池的 `unavailable_reason` 在那一层
+  就被丢了。于是「市场宽度」空态只剩一句「市场活跃度数据源本次未返回」——
+  「全A逐只行情取不到」（该修源）与「非交易时段宽度还没算出来」（正常态）读起来一模一样，
+  用户无法判断该不该点「刷新」。与 #716 / M28 / M30 / M31 同构。修法：`get_overview()`
+  在**宽度确实失败**时额外写 `sentiment_unavailable_reason`（宽度正常时为空串，
+  涨停池的原因不重复塞进宽度字段）；前端 `MarketOverview.sentiment_unavailable_reason`
+  → `market-load` → `MarketView.unavailableReasons.overview` → `MarketPage.section()`
+  的既有 `upstreamReason` 分支自动渲染「此项取数失败：<原因>」。
+  后端 2 条 + 前端 3 条契约，反向验证均转红归位。同样不进今晚 `668532a2` release。
 - 🔴 **预构建前端制品与 `--ref` 未绑定（issue #710，已修）**：`--frontend-dist-source`
   只校验「上传的 `index.html` 与操作者给的 sha256 一致」，**证明不了它属于哪个 commit**
   —— 拿 A 版本构建的 dist 配 B 版本的 `--ref` 发布，哈希校验全过，线上却是另一套前端。
