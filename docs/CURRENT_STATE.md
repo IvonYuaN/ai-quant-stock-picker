@@ -1,6 +1,6 @@
 # AQSP 项目现状（Current State）
 
-> **单一事实来源。** 最后核对：2026-12-08（基线 `origin/main` @ `95c1bef3`；数据诚实性 #650–#692，另 `#662` 推送健康展示面已合并 PR #705、**待收盘后发布**；研究线 PR #706 已合并）。上次核对：2026-11-26（基线 `origin/main` @ `edad4624` / #691（#675/#677/#685 已上线；#688 脚本已部署、cron 待授权；#691 修桥接读错 data root，待部署；#692 修变体刷新假成功）；数据诚实性 #650–#692）。历史核对：2026-11-25（`ac52147c` / #688）、2026-11-24（`d660a31f` / #620）、2026-09-22（`ab6f5fef` / #173）。
+> **单一事实来源。** 最后核对：2026-12-08（基线 `origin/main` @ `009e0648`；数据诚实性 #650–#692 + M28–M36，`#662` 推送健康展示面**已于 15:14–15:25 随 `8d8f5153` 发布**；**企业微信通道整体移除、推送改走 Server酱（PR #731）**；研究线 PR #706 已合并）。上次核对：2026-12-08 早（基线 `origin/main` @ `95c1bef3`）。历史核对：2026-11-26（`edad4624` / #691（#675/#677/#685 已上线；#688 脚本已部署、cron 待授权；#691 修桥接读错 data root，待部署；#692 修变体刷新假成功）；数据诚实性 #650–#692）、2026-11-25（`ac52147c` / #688）、2026-11-24（`d660a31f` / #620）、2026-09-22（`ab6f5fef` / #173）。
 > 本项目由**多个 agent 并行开发**，历史上积累了互相矛盾的阶段文档与任务清单。本文用于回答「**现在到底是什么样**」。
 > 维护规则：本文只写「当前是什么」；历史/过程材料一律下沉 `docs/archive/`，不在此堆叠。
 
@@ -331,7 +331,7 @@
   也含这四个字。**锚点必须带上下文（`L.append("✅ 新增触板: "`）。**
 - `#659` **复盘卡把 20 只触板票全列**：`--recap --dry-run` 打真实数据才看出来 ——
   2026-11-25 当天 B 格 **22 只** + A 格 5 只，一条复盘消息 **30 行**。
-  `mode_card.MAX_ROWS` 的注释早就写明「企业微信 markdown 一屏大概 20 行，超了老大要
+  `mode_card.MAX_ROWS` 的注释早就写明「手机通知/详情页一屏大概 20 行，超了老大要
   滑屏才看得完，等于没推」—— **盘中卡片守了，复盘卡漏了同一个约束**。
   新增 `MAX_RECAP_ROWS = 8` + `_recap_rows()`：按**封单金额降序**取前 8，
   其余折成「…还有 N 只（按封单降序取前 8）」。按封单排序是因为封单厚度才是
@@ -477,7 +477,8 @@
   真机 DRY_RUN 读到 `gen=2026-11-25T15:10`、age=18h<36h、exit 0。
   🔴 **脚本已部署到 prod `/opt/aqsp/scripts/`，但 cron 未装**（线上变更须仓主授权）。
   装 cron 后建议每日 15:30（北京时间）跑一次，runner 15:10 结算完成后 Pull。
-- `#662` **推送健康状态补上展示面**（原登记「只缺展示面，保持 open」；PR #705 squash 合并为 `54cfa466`，**待收盘后发布**）。
+- `#662` **推送健康状态补上展示面**（PR #705 squash 合并为 `54cfa466`，已于 2026-12-08
+  收盘后随 `8d8f5153` 发布，见本节末「#662 推送健康展示面：已发布」）。
   链路四段：`scripts/data/fetch_push_health.sh`（顶层 symlink）回流 runner 的
   `shortline/push_health.json` → `daily_pipeline._step_pull_push_health`（best-effort，
   排在收盘复盘之前）→ `backend/push_health_bridge.py` → `GET /api/aqsp/push-health`
@@ -497,8 +498,8 @@
   管线 4 条、前端契约 30 条 + 3 条页面源码守卫、跨语言守卫 1 条
   （`SKIP_CODES` 每个码必须在前端 `SKIP_REASON_LABELS` 有中文标签）。
   反向验证 4 次逐条转红（缺数折 0 / 撤掉单调性守卫 / 删一个前端标签 / 页面守卫）。
-  ⚠️ 后端 + 前端改动，**prod 部署需仓主授权**；未装 cron 前页面显示「runner 未回流」——
-  这是正确态，不是故障。
+  ⚠️ 后端 + 前端改动，prod 部署需仓主授权（**已于 12-08 15:14–15:25 授权发布**）；
+  未装 cron 前页面显示「runner 未回流」—— 这是正确态，不是故障。
 - **数据页降级分支**（2026-12-08，同批）：`DataPage` 原来在 `error && !data` 时整页只剩一句
   「读不到研究快照」。但 01/02（来源健康、漏斗覆盖）依赖快照、03/04（服务状态、推送状态）
   **不依赖** —— 后端活着但快照没产出（早盘管线还没跑）是最常见的故障形态，被折成同一句话后
@@ -713,13 +714,74 @@
   `8d8f5153`（#727），rollback `fc54fea7`。端点 404 → 200；回流前 `available:false` +
   `ok_count:null`（**不是 0**），回流后 `available:true / is_today:true`。
   制品 `index.html` sha256 `bbbd746a…` 与预置制品逐字一致，公网 200，`nginx -t` 通过。
-  **面板第一次有数据就抓到 `errcode 850003`（企微机器人消息权限过期）** —— 见 §状态 / issue #728。
+  **面板第一次有数据就抓到 `errcode 850003`**（当时的推送通道是企微机器人，消息权限已过期；
+  该通道已于 2026-12-08 整体移除，见本节末「彻底移除企微」）—— 见 §状态 / issue #728。
 - **回流调度补全（#727，`8d8f5153`）**：`fetch_paper_arena.sh` / `fetch_push_health.sh`
   此前**没有任何调度方**（`push_health.json` 从未被拉过，面板 404 是「没人拉」不是「没数据」）。
   新增 `bt_task.sh fetch-runner-artifacts`（cron `40 15 * * *`），与其它定时任务同范式：
   cron 只调 `release_task_entrypoint.sh`，脚本由 immutable release 提供。
   🔴 两个脚本用 exit 2/3 表达「无产物 / 远端更旧」——**判定不是故障**，故新增
   `run_best_effort_script`（吞退出码 + `[WARN]` 日志），避免正常判定把 cron 标红、淹没真故障。
+- **检测取数失败被记成「本轮无新信号」（M35，已修）**：`shortline_cloud.main()` 里
+  `run_detection()` 抛异常后 `det` 仍是 `{}`，与「检测成功但确实没有新信号」是**同一个表达式**
+  `not det.get("new_hits")` ⇒ 两者一起落到 `_record_skip("no_signal")`。网络抖动取数失败，
+  在健康面板上被记成「本轮无新触板、也无新模式信号」。cron.log 实测已发生 2 次
+  （`detection rc=1: … urllib …`）。与 #716 / M28–M34 同构。修法：新增 `detection_failed`
+  原因码（文案明写「信号未知（不等于没有信号）」），静默出口**先判异常**再判无信号；
+  前端 `SKIP_REASON_LABELS` 同步（跨语言守卫）。`b8fa7a65`。
+- **推送失败摘要把续期链接截断（M36，已修）**：`_record_health` 用 `out[:150]` 截断，而
+  当时通道（`wecom-cli`）失败 JSON 里 `errcode` 在前、`help_message`（**含续期链接**）在尾部 ⇒
+  链接必然被切。实测 850003 只剩 `…more info at https://open.work.`，
+  「当前机器人「消息」使用权限已过期，点这里续期」整段没了 —— 面板上写着「推送失败」，
+  却把「怎么修」删了。修法：`_send_error_summary()` 解析 JSON 重组
+  `errcode` + `errmsg` + **完整** `help_message` 链接，去掉 `hint:` / `from ip:` /
+  `more info at` 三段噪音；上限 200 → 600。
+  该函数后来重写为**服务无关**（同时认 `code` / `errcode` / `errno` 与
+  `message` / `errmsg` / `info`），因为 12-08 起通道换成了 Server酱。
+  ⚠️ **过程教训**：这一条曾因「改动留在工作区没提交、随后 `git reset --hard`」而丢失，
+  而 squash 的 commit message 却写着它 —— 本次重做并**先提交再合并**。
+- **推送通道坏了没人知道（#728，已补告警兜底 + 通道已更换，仍未关闭）**：11-25 起当时的
+  推送通道（企微机器人）「消息」权限过期（`errcode 850003`），**连续 8 个交易日、18 次推送
+  全部失败**而无人发现。原因不是「没记录」，而是：①`push_health.json` **跨天重置**，
+  `fail_count` 永远只是「今天失败几次」，每天看都像偶发；②唯一会主动通知的渠道（企微机器人）
+  正是坏掉的那个 —— 自报警是死循环。
+  修法（`feat/push-failure-log-728` / PR #731）：
+  · runner 侧新增 `push_failures.jsonl`（只追加、120 天窗口），**成功也记**（它是「连续失败」
+    的断点，只记失败会让 streak 永不归零）；`failure_streak()` 给出 `consecutive_fail_days`，
+    `--health` 直接印出来，台账不存在时明说「无记录不等于没失败」（三态铁律）。
+  · `scripts/monitor/alert_push_channel.py`：读 prod 侧回流台账，连续 ≥2 个交易日失败就走
+    `aqsp.notification_runtime`（serverchan / 飞书 webhook / telegram / bark）—— **别的通道**；
+    `kind` 带 streak 天数，天数增加才再发。850003 属**已移除**通道的历史错误码，正文改为
+    「台账仍记 850003 ⇒ runner 上的 `shortline_cloud.py` 还是旧版」+ 当前通道的排查三步。
+  · `fetch_push_health.sh` 顺带回流台账（缺失**不改退出码**）；`bt_task.sh fetch-runner-artifacts`
+    在回流**之后**调告警，新增 `run_best_effort_cmd`（`run_best_effort_script` 硬编码
+    `/bin/bash`，跑 .py 会被当脚本读 → 语法错 → 被 best-effort 吞掉，表现成「跑过了但什么都没发生」）。
+  🔴 **#728 仍不能关**：告警兜底只保证「再坏能被发现」，而**通道本身能否送达尚未在 prod
+  验证**（需 runner 上配好 `SERVERCHAN_SENDKEY` 并真实发一条）。根因从「企微后台重新授权」
+  变成了「Server酱 key 是否可用」。
+- **彻底移除企业微信，推送统一走 Server酱（PR #731 / `009e0648`）**：用户明确要求
+  「不要接入企业微信机器人」→「彻底移除企微相关的一切」。不只新写的告警脚本，连 runner 上
+  生产推送链路原本的 `wecom-cli` 也一并换掉。
+  · `research/shortline_cloud.py`：`wecom_send()` → `push_send()`，`WECOM_CONFIG` →
+    `SENDKEY_FILE`（`shortline/serverchan_sendkey`，600），key 取 `SERVERCHAN_SENDKEY`
+    环境变量优先、其次该文件；删除 `_sh()`（已无调用方）。
+    🔴 **成功判据是 body 的 `code == 0`，不是 HTTP 200** —— Server酱 失败也常返 200，
+    实测错误 key 的响应体是 `{"message":"[AUTH]错误的Key","code":40001,...}`。
+    key 缺失时**明确记一条失败**并印「推送**没有发出**（这不是「无需推送」）」，不许静默成功。
+  · 控制面 `backend/review_control.py` 的 `ALLOWED_CHANNELS` 去掉 `wecom`：留着枚举值会让
+    控制面「校验通过」一个根本发不出去的渠道 —— 配置看着合法、通知永远到不了。
+  · `src/aqsp/notifier.py` 删 `_send_wechat()` 及其全部接线（`_all_senders` /
+    `_summary_senders` / `configured_notification_channels` / `_has_configured_summary_channels` /
+    `_extract_business_error`）；`settings.py` 删 `wechat_webhook_url`；
+    `server_doctor.py` 的 `channel_envs` 删 `wechat`（留着会报假绿）；
+    `deploy/setup.sh` 的 `.env` 模板改 `SERVERCHAN_SENDKEY`；`mode_card.py` / `bt_task.sh` /
+    `fetch_push_health.sh` 的企微措辞同步。
+  · 守卫：`test_no_wecom_left_in_push_path` 断言 `wecom_send` / `WECOM_CONFIG` 不存在，
+    且**代码行**（剔除整行注释）里无 `"wecom-cli"` / `WECOM_CLI_CONFIG_DIR`；
+    `test_markdown_has_no_wecom_instructions` 断言告警正文不再教人去企微后台。
+    反向验证 3 组（只看 HTTP 200 / 缺 key 返回 True / `ALLOWED_CHANNELS` 加回 `wecom`）均转红归位。
+  ⚠️ **仍待办**：runner 上的 `shortline_cloud.py` 尚未同步到新版 —— 同步之前，生产推送依旧
+  走旧企微链路、依旧 850003。**这一步没做完，#728 的「通道已更换」就只停留在代码里。**
 
 **`outputs/`（阶段产物）**
 - 属本地工作区产物，`outputs/` 已被 `.gitignore`；不在仓库历史中，按需本地清理即可。
