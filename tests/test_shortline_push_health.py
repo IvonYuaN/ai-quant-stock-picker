@@ -266,6 +266,23 @@ def test_send_error_summary_understands_serverchan_error_codes():
     assert "SUCCESS" not in summary
 
 
+def test_send_error_summary_is_empty_for_a_success_body():
+    """成功响应体不能产出「错误摘要」。
+
+    🔴 2026-12-08 在 runner 上实测：Server酱 成功体
+    `{"code":0,"errno":0,"message":"SUCCESS",...}` 喂进旧实现，得到
+    `'send rc=0: …{"code":0,"message":"SUCCESS"}'` —— 因为它只认**非 0** 的码，
+    `parts` 里只剩 `head`，`len(parts) > 1` 不成立，于是掉进末尾的兜底分支。
+    现有调用点只在失败时进来，所以线上没爆；但契约不能靠调用方守：
+    将来有人拿它做「探测通道是否可用」，就会把成功读成失败。
+    """
+    ok_body = (
+        '{"code":0,"errno":0,"data":{"pushid":54165390},'
+        '"message":"SUCCESS"}'
+    )
+    assert sc._send_error_summary(0, ok_body) == ""
+
+
 def test_send_error_summary_falls_back_to_tail_for_plain_text():
     """解析不出 JSON（traceback 之类）时保留**尾部** —— 原因通常在末尾。"""
     out = "\n".join(["Traceback (most recent call last):"] + ["  File x"] * 40

@@ -464,6 +464,22 @@ def _send_error_summary(rc: int, out: str) -> str:
     except (ValueError, json.JSONDecodeError):
         doc = None
     if isinstance(doc, dict):
+        # 🔴 先判「这段 body 到底是不是失败」。Server酱 成功体是
+        # `{"code":0,"errno":0,"message":"SUCCESS",...}`；若不先判，下面只认
+        # **非 0** 的码 ⇒ `parts` 里只剩 `head` 一项，`len(parts) > 1` 不成立，
+        # 于是掉进末尾的兜底分支，把一段**成功**的 body 当成错误摘要返回
+        # （2026-12-08 在 runner 上实测到 `'send rc=0: …{"code":0,"message":"SUCCESS"}'`）。
+        # 虽然现有调用点只在失败时进来，但契约不能靠调用方守 ——
+        # 将来有人复用它做「探测通道是否可用」，就会把成功读成失败。
+        nonzero = [
+            doc.get(k)
+            for k in ("code", "errcode", "errno")
+            if isinstance(doc.get(k), int)
+            and not isinstance(doc.get(k), bool)
+            and doc.get(k) != 0
+        ]
+        if not nonzero:
+            return ""
         parts = [head]
         # 不同推送服务的失败码字段名不同（serverchan 用 code/errno，
         # 旧 wecom-cli 用 errcode）。**逐个都认**，否则摘要会漏掉真正的错误码。
