@@ -585,7 +585,23 @@ def _append_failure_log(ok: bool, reason: str) -> None:
     }
     if not ok:
         rec["error"] = (reason or "")[:600]
-        m = re.search(r"errcode=(\d+)", reason or "")
+        # 🔴 错误码字段名随通道而变：旧企微是 `errcode=850003`，Server酱 是
+        # `code=40001`。只认 `errcode` 的实现在 2026-12-08 换通道后会**永远取不到码**
+        # （摘要里根本没有 `errcode=` 这个子串），于是台账里 `errcode` 恒缺失、
+        # `alert_push_channel.build_markdown()` 的「错误码」行与 850003 分支双双失效 ——
+        # 告警正文退化成只有一段 `last_error` 原文。两个名字都要认。
+        # 注意 `errcode` 必须排在 `code` 前面：`errcode=850003` 里也含子串 `code=850003`，
+        # 顺序反了虽然数值相同，但字段名会记错（将来若两者同时出现就会取错）。
+        #
+        # 第三种形态是**未重组的原始 JSON**（`"errcode": 850003`）。理论上摘要总是先过
+        # `_send_error_summary()`，但台账可能被别的调用方写入，也兼容一下 —— 两种写法
+        # 数值相同，只是分隔符不同（`=` vs `": "`）。
+        m = (
+            re.search(r"\berrcode=(\d+)", reason or "")
+            or re.search(r'"errcode"\s*:\s*(\d+)', reason or "")
+            or re.search(r"\bcode=(\d+)", reason or "")
+            or re.search(r'"code"\s*:\s*(\d+)', reason or "")
+        )
         if m:
             rec["errcode"] = int(m.group(1))
     try:

@@ -499,6 +499,33 @@ def test_record_health_appends_both_outcomes(health):
     assert sc.failure_streak()["consecutive_fail_days"] == 0
 
 
+def test_failure_log_records_serverchan_code_as_errcode(health):
+    """🔴 换通道后错误码字段名变了：旧企微 `errcode=850003`，Server酱 `code=40001`。
+
+    只认 `errcode=` 的实现在 2026-12-08 之后**永远取不到码**（Server酱 摘要里没有
+    这个子串），于是台账 `errcode` 恒缺失 ⇒ `alert_push_channel.build_markdown()`
+    的「错误码」行与 850003 分支双双失效，告警正文退化成只有一段原文。
+    """
+    sc._record_health(False, "send rc=0 ｜ code=40001 ｜ [AUTH]错误的Key")
+    rec = json.loads(sc.FAIL_LOG.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["errcode"] == 40001, rec
+    assert sc.failure_streak()["errcode"] == 40001
+
+
+def test_failure_log_prefers_errcode_over_code_when_both_present(health):
+    """`errcode=850003` 里也含子串 `code=850003`；两者同时出现时必须取 `errcode`。"""
+    sc._record_health(False, "send rc=1 ｜ errcode=850003 ｜ code=40001")
+    rec = json.loads(sc.FAIL_LOG.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["errcode"] == 850003, rec
+
+
+def test_failure_log_understands_raw_json_errcode(health):
+    """未重组的原始 JSON（`"errcode": 850003`）也要认 —— 台账可能被别的调用方写入。"""
+    sc._record_health(False, 'send rc=1: {"errcode": 850003, "errmsg": "expired"}')
+    rec = json.loads(sc.FAIL_LOG.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["errcode"] == 850003, rec
+
+
 def test_failure_log_write_error_does_not_break_push(health, monkeypatch):
     """台账是辅助证据：它写不进去也不能让推送链路抛异常。"""
     def _boom(*a, **k):
