@@ -38,6 +38,22 @@ export const displayLabelsContract = {
   gateMissing: gateReasonLabel("recommendation_gate_missing") === "状态还没出来",
   gateByteBudget: gateReasonLabel("index_byte_budget") === "当天数据量超限，推荐状态没生成",
   gateUnknownPassthrough: gateReasonLabel("freshness_not_ready") === "freshness_not_ready",
+  // walkforward_not_ready 带参数（`stale_78d>35d`），必须解析出天数而不是印原始码。
+  // 2026-12-08 prod 快照里就带着 `validation_failed_or_missing`，此前会原样印成英文。
+  gateWalkforwardFailed: gateReasonLabel("walkforward_not_ready:validation_failed_or_missing") ===
+    "策略验证未通过，或还没有验证结果",
+  gateWalkforwardMissingStamp: gateReasonLabel("walkforward_not_ready:missing_updated_at") ===
+    "策略验证缺少更新时间",
+  gateWalkforwardFuture: gateReasonLabel("walkforward_not_ready:updated_in_future") ===
+    "策略验证时间在未来，不可信",
+  gateWalkforwardStale: gateReasonLabel("walkforward_not_ready:stale_78d>35d") ===
+    "策略验证结果已 78 天未更新（上限 35 天）",
+  gateWalkforwardBare: gateReasonLabel("walkforward_not_ready") === "策略验证未就绪",
+  // 子码未知：整串透传，别只留前缀把线索抹掉
+  gateWalkforwardUnknownSubcodePassthrough:
+    gateReasonLabel("walkforward_not_ready:brand_new") === "walkforward_not_ready:brand_new",
+  // 没有前缀的码不受影响（防止解析器误伤）
+  gateFreshnessStillPassthrough: gateReasonLabel("freshness_not_ready") === "freshness_not_ready",
 
   /* ---- 台账状态分布 ---- */
   ledgerValidated: ledgerStatusLabel("validated") === "已结算",
