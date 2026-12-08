@@ -124,6 +124,18 @@ export function MessageSection({ view, section }: { view: DailyView; section: Se
         </div>
       ) : null}
 
+      {/* 🔴 有消息时也必须说清来源状态：`部分可用` / `超时` 不代表「今天消息都齐了」。 */}
+      {view.messageSourceState !== "healthy" ? (
+        <p className="aq-note aq-tone-warn" data-testid="message-source-state">
+          消息来源状态：{view.messageSourceStatus || "未记录"}
+          {view.messageSourceState === "failed"
+            ? "。上面的条目只来自已取到的部分来源，缺的那部分不代表没有事件。"
+            : view.messageSourceState === "historical"
+              ? "。部分消息不属于当日，已按短线窗口剔除。"
+              : "。产物未记录来源状态，无法判断是否取全。"}
+        </p>
+      ) : null}
+
       {view.messages.length === 0 ? (
         <EmptyState
           title={section.empty?.title ?? "当天未形成可引用消息证据"}
