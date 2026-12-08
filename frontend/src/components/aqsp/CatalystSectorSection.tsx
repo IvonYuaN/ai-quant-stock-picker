@@ -76,7 +76,8 @@ export function CatalystSectorView({ state, onRefresh }: {
         onRefresh={onRefresh}
       /> : null}
       {!loading && !error && data && !groups.length ? (
-        <EmptyState title={data.source_status === "no_data" ? "催化报告尚未生成" : "暂无可聚合的板块催化"}
+        /* #716：失败时用具体的 sourceLabel 做标题，别把取数失败说成确实为空 */
+        <EmptyState title={metadata?.sourceOk ? "暂无可聚合的板块催化" : metadata?.sourceLabel || "催化材料状态未知"}
           detail={metadata?.sourceOk ? "当前报告没有催化事件。快讯与概念异动榜仍可单独查看。" : "当前缺少可用催化材料；不影响快讯与概念异动榜。"} />
       ) : null}
       {groups.length ? (

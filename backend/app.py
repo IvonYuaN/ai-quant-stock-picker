@@ -1345,6 +1345,8 @@ def catalyst():
     """新闻催化事件中枢（event hub）：读取最新催化报告，无数据则失败降级。"""
     try:
         from aqsp.news.catalysts import (
+            CATALYST_FAILURE_CODES,
+            CATALYST_FAILURE_DETAILS,
             load_catalyst_report_artifact,
             serialize_catalyst_report,
         )
@@ -1355,14 +1357,22 @@ def catalyst():
             os.getenv("AQSP_NEWS_JSON_OUTPUT", "")
             or "data/runtime/news_catalysts_latest.json"
         ).strip()
-        report = load_catalyst_report_artifact(artifact_path)
+        # 🔴 #716：区分「确实没生成」与「取数失败」。此前 7 种失败态全折成
+        # `no_data`「尚未生成」，把损坏/旧 schema/未来时间说成没跑，用户会按
+        # 错误方向处理。failure_reason 是纯可选收集器，不影响其他 7 个调用方。
+        failure_reason: list[str] = []
+        report = load_catalyst_report_artifact(artifact_path, failure_reason=failure_reason)
         if report is None:
+            code = failure_reason[0] if failure_reason else "no_artifact"
+            # 未知码原样透传（前端标签表缺码时显示「来源状态未记录」，不吞线索）。
+            status = code if code in CATALYST_FAILURE_CODES else f"unknown:{code}"
+            detail = CATALYST_FAILURE_DETAILS.get(code, f"催化报告读取失败（{code}）")
             return {
                 "data": {
                     "events": [],
                     "generated_at": None,
-                    "source_status": "no_data",
-                    "warnings": ["新闻催化报告尚未生成，运行新闻催化采集后可见"],
+                    "source_status": status,
+                    "warnings": [detail],
                 }
             }
         return {"data": serialize_catalyst_report(report)}

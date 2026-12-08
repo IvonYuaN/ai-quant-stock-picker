@@ -523,47 +523,103 @@ def deserialize_catalyst_report(payload: Any) -> CatalystReport | None:
     return _deserialize_catalyst_report(payload)
 
 
+# 🔴 数据诚实性（#716）：加载失败的**原因码**。调用方传入 `failure_reason=[]` 即可
+# 区分「确实没生成」（no_artifact）与「取数失败」（corrupt / schema_stale / ...）。
+# 前端 `catalyst-sector-view.ts` 的 sourceLabels 必须逐码有中文标签——跨语言守卫见
+# tests/test_news_catalysts.py。未知码原样透传，别吞。
+CATALYST_FAILURE_CODES = (
+    "no_artifact",
+    "unreadable",
+    "corrupt",
+    "not_object",
+    "schema_stale",
+    "retired_source",
+    "deserialize_failed",
+    "date_mismatch",
+    "invalid_timestamp",
+    "future_timestamp",
+    "too_old",
+)
+
+# 每个失败码给用户的**行动方向**，不是笼统一句「尚未生成」。
+# 前端 `catalyst-sector-view.ts` 的 sourceLabels 必须逐码有中文标签。
+CATALYST_FAILURE_DETAILS = {
+    "no_artifact": "新闻催化报告尚未生成，运行新闻催化采集后可见",
+    "unreadable": "催化报告文件存在但读不出来（权限或磁盘错误），需检查文件可读性",
+    "corrupt": "催化报告 JSON 损坏，需重新运行采集覆盖",
+    "not_object": "催化报告顶层结构非法（不是对象），需重新运行采集",
+    "schema_stale": "催化报告是旧版本格式，需升级采集器后重新生成",
+    "retired_source": "催化报告含已退役的数据源，需重新生成以剔除旧来源",
+    "deserialize_failed": "催化报告字段结构不合法，需重新运行采集",
+    "date_mismatch": "催化报告日期与预期不符，等当日采集完成",
+    "invalid_timestamp": "催化报告生成时间格式非法，需重新运行采集",
+    "future_timestamp": "催化报告生成时间在未来，不可信，需重新运行采集",
+    "too_old": "催化报告已过期，需重新运行采集",
+}
+
+
 def load_catalyst_report_artifact(
     path: str | Path,
     *,
     expected_date: str = "",
     max_age_seconds: float = 0.0,
+    failure_reason: list[str] | None = None,
 ) -> CatalystReport | None:
-    """Load a recent, date-matched report written by the news radar."""
+    """Load a recent, date-matched report written by the news radar.
+
+    `failure_reason` 是**纯可选**收集器：失败时 append 一个 `CATALYST_FAILURE_CODES`
+    里的码。现有调用方都不传 ⇒ 行为逐字不变；只有需要区分「没生成」与「取数失败」
+    的展示面（backend/app.py 的 `/api/aqsp/catalyst`）才传。
+    """
+    def _fail(code: str) -> CatalystReport | None:
+        # 恒返回 None；只为把失败码收集到一处，避免每张检查都写两行。
+        if failure_reason is not None:
+            failure_reason.append(code)
+        return None
+
     resolved = _resolve_catalyst_cache_path(str(path))
     if resolved is None or not resolved.exists():
-        return None
+        return _fail("no_artifact")
     try:
-        payload = json.loads(resolved.read_text(encoding="utf-8"))
-    except (OSError, TypeError, ValueError):
-        return None
+        text = resolved.read_text(encoding="utf-8")
+    except (OSError, TypeError):
+        return _fail("unreadable")
+    # 🔴 UnicodeDecodeError 是 ValueError 的子类：原实现 `json.loads(read_text())`
+    # 在同一个 try 里由 `except ValueError` 兜住非法 UTF-8；拆成两段后必须在这里
+    # 也捕获，否则非法编码文件会让 7 个调用方从「降级」变成「崩溃」（端点 502）。
+    except ValueError:
+        return _fail("corrupt")
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return _fail("corrupt")
     if not isinstance(payload, dict):
-        return None
+        return _fail("not_object")
     # A report without this marker may be readable as a legacy object for
     # migrations, but it must not enter the live research surface: old releases
     # did not preserve the complete evidence contract.
     if payload.get("schema_version") != _CATALYST_REPORT_SCHEMA_VERSION:
-        return None
+        return _fail("schema_stale")
     if _payload_contains_retired_source(payload):
-        return None
+        return _fail("retired_source")
     report = _deserialize_catalyst_report(payload)
     if report is None:
-        return None
+        return _fail("deserialize_failed")
     if expected_date and report.date != expected_date:
-        return None
+        return _fail("date_mismatch")
     try:
         generated_at = datetime.fromisoformat(report.generated_at)
     except ValueError:
-        return None
+        return _fail("invalid_timestamp")
     if generated_at.tzinfo is None:
         generated_at = generated_at.replace(tzinfo=_SHANGHAI_TZ)
     else:
         generated_at = generated_at.astimezone(_SHANGHAI_TZ)
     age_seconds = (now_shanghai() - generated_at).total_seconds()
     if age_seconds < 0:
-        return None
+        return _fail("future_timestamp")
     if max_age_seconds > 0 and age_seconds > float(max_age_seconds):
-        return None
+        return _fail("too_old")
     return report
 
 

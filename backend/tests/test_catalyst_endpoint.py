@@ -182,8 +182,11 @@ def test_catalyst_endpoint_failsoft_when_absent(tmp_path, monkeypatch):
     data = resp.json()["data"]
     assert data["events"] == []
     assert data["generated_at"] is None
-    assert data["source_status"] == "no_data"
+    # #716：缺文件是 `no_artifact`；损坏/旧 schema 等取数失败会给出各自的码，
+    # 不再一律折成 `no_data`。后端 FAILURE_DETAILS 给具体行动建议。
+    assert data["source_status"] == "no_artifact"
     assert data["warnings"]
+    assert "尚未生成" in data["warnings"][0]
 
 
 @pytest.mark.skipif(
