@@ -155,6 +155,20 @@ if [ "$REMOTE_RC" -ne 0 ]; then
   # 现在把远端退出码与「产物是否拉回」一起说清楚 —— 排查时第一步要能区分
   # 「远端没跑」和「跑了但产物没生成」。
   echo "变体刷新失败：远端退出码 ${REMOTE_RC}（产物拉回状态 TRANSFER_RC=${TRANSFER_RC}）" >&2
+  # 🔴 还要把**远端的日志尾部**带回来。`variant_refresh.sh` 的 `log()` 会把真正的
+  # 根因（比如「运行时 Python 不存在或不可执行: …」）写进 runner 的
+  # `${REMOTE_VARIANT_ROOT}/logs/variant-refresh-<date>.log`，但 prod 这边看不到 ——
+  # 2026-12-01~12-07 那 5 天，根因**一直在日志里**，只是没人会上 runner 去看。
+  # 拉不回日志不算失败（诊断信息，不能盖掉真实退出码）。
+  remote_log="${REMOTE_VARIANT_ROOT}/logs/variant-refresh-$(date +%Y-%m-%d).log"
+  log_tail="$(timeout --signal=TERM --kill-after=2s "$TRANSFER_TIMEOUT_SECONDS" \
+    "${SSH[@]}" "$RUNNER_HOST" "tail -n 15 '$remote_log' 2>/dev/null" 2>/dev/null)" || log_tail=""
+  if [ -n "$log_tail" ]; then
+    echo "  —— runner 日志尾部（${remote_log}）——" >&2
+    printf '%s\n' "$log_tail" >&2
+  else
+    echo "  （未能取回 runner 日志 ${remote_log} —— 需登录 runner 查看）" >&2
+  fi
   if [ "$TRANSFER_RC" -ne 0 ]; then
     echo "  且部分产物未能拉回，本地状态文件可能仍是上一轮的值 —— 首页可能显示过期的 completed。" >&2
   fi

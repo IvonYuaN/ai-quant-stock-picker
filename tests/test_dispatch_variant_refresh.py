@@ -202,3 +202,36 @@ def test_dispatch_never_swallows_snapshot_failure_silently() -> None:
     # 但必须有一个 else 分支说话
     block = text.split("aqsp_require_runtime_python", 1)[1]
     assert "else" in block, "缺少 else 分支 ⇒ 解释器不可用时完全静默"
+
+
+def test_dispatch_brings_back_runner_log_when_remote_fails() -> None:
+    """🔴 远端失败时要把 **runner 的日志尾部**带回来，不能只印一个退出码。
+
+    2026-12-01~12-07 那 5 个交易日，真正的根因（「运行时 Python 不存在或不可执行」）
+    **一直写在 runner 的 `variant_refresh.sh` 日志里**：
+
+        /opt/aqsp-runner/variant_run/logs/variant-refresh-2026-12-01.log
+
+    但 prod 侧完全看不到 —— 于是每天只留一个「退出码 1」，没人会上 runner 去看。
+    修好解释器路径只是治了这一种病因；**让根因自动出现在 cron 日志里**才是治这个病。
+
+    这里锁三件事：
+    1. 失败分支里确实去读远端日志（`tail` + `REMOTE_VARIANT_ROOT/logs`）；
+    2. 读不到时明说「需登录 runner 查看」，而不是静默跳过；
+    3. 拉日志失败**不能**盖掉真实退出码（诊断信息不该改变判定）。
+    """
+    text = DISPATCH.read_text(encoding="utf-8")
+
+    assert "REMOTE_VARIANT_ROOT}/logs/variant-refresh-" in text, (
+        "失败时要定位 runner 当天的变体日志"
+    )
+    assert "tail -n 15" in text, "要把日志尾部拉回来"
+    assert "runner 日志尾部" in text, "拉回来的内容要标明来源"
+    assert "需登录 runner 查看" in text, "拉不到时不能静默 —— 要给出下一步动作"
+
+    # 拉日志这一段必须允许失败（`|| log_tail=""`），否则 set -e 会改掉退出码
+    log_block = text.split("远端退出码", 1)[1].split("exit \"$REMOTE_RC\"", 1)[0]
+    assert 'log_tail=""' in log_block, "拉日志失败要吞掉，不能盖掉真实退出码"
+    # 失败分支最后的退出码仍然来自 REMOTE_RC
+    assert 'exit "$REMOTE_RC"' in log_block or 'exit "$REMOTE_RC"' in text
+
