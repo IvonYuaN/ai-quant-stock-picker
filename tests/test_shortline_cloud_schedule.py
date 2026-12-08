@@ -489,3 +489,19 @@ def test_push_path_never_uses_ungated_build_markdown():
     body = src[src.index("def main("):]  # 只看 main，不看定义/注释里的同名字符串
     assert "body = mode_card.render_picks_only(picks)" in body, "盘中出口必须是带闸门的 render_picks_only"
     assert "build_markdown(" not in body, "把无闸门的 build_markdown 接回推送路径了（#666）"
+
+
+def test_ungated_build_markdown_carries_explicit_warning():
+    """#666 收尾：改 `build_markdown` 的人第一眼看 docstring，警告必须写在那里。
+
+    光有上一条的 main 接线守卫不够：它只锁住「今天没接回去」，锁不住「有人读了这个
+    函数、照着写一个类似的然后接回推送」。告警必须贴在函数自己的 docstring 上，
+    并声明「接回去前先加 is_pushable」这条硬要求。
+    """
+    src = Path(sc.__file__).read_text(encoding="utf-8")
+    start = src.index("def build_markdown(")
+    end = src.index("\n    now = ", start)
+    doc = src[start:end]
+    assert "不在推送路径" in doc, "build_markdown 的 docstring 必须写明不在推送路径"
+    assert "没有 `is_pushable` 闸门" in doc, "必须写明没有闸门"
+    assert "必须先自己加 `is_pushable`" in doc, "必须写明接回去前先加闸门"
