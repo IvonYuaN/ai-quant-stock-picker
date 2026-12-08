@@ -3,15 +3,15 @@
 
 为什么需要这个脚本
 ------------------
-2026-11-25 起，runner 上的企业微信机器人「消息」权限过期（`errcode 850003`），
-**连续 8 个交易日、18 次推送全部失败**，而没有人发现。原因是：
+2026-11-25 起，runner 上的推送通道（当时是企业微信机器人）权限过期
+（`errcode 850003`），**连续 8 个交易日、18 次推送全部失败**，而没有人发现。原因是：
   · 失败只写在 runner 的 `cron.log`，prod 看不到；
   · `push_health.json` 跨天重置，每天看都只是「今天失败 2 次」，像偶发；
   · 面板上 `fail_count>0` 不区分「今天抖一下」和「已经坏了一周」。
 
 #662 补了回流、M35/M36 补了台账与可操作错误摘要，但**告警本身仍然缺失** ——
-因为通知渠道（企微机器人）就是坏的那个。所以这里必须走**别的通道**
-（serverchan / 企业微信 webhook / telegram / bark / pushplus，见 `aqsp.notifier`）。
+因为通知渠道就是坏的那个。所以这里必须走**别的通道**（`aqsp.notifier`
+里配置的任意一条，当前 prod 可用的是 serverchan）。
 
 设计要点
 --------
@@ -44,6 +44,48 @@ if str(_PROJECT_ROOT / "src") not in sys.path:
 
 DEFAULT_THRESHOLD = 2   # 连续 2 个交易日失败就值得看一眼（1 天可能只是抖动）
 KEEP_DAYS = 120
+
+
+def _load_dotenv_if_needed() -> None:
+    """把 `<project>/.env` 灌进环境变量（只补**未设置**的键）。
+
+    🔴 为什么必须自己加载：`aqsp.notifier.configured_notification_channels()` 读的是
+    **`os.environ`**，而 prod 的凭证只写在 `/opt/aqsp/.env` 里。实测（12-08）：
+
+        $ python -c "... configured_notification_channels()"
+        channels: ()                       # 未加载 .env ⇒ 一条通道都没有
+        $ set -a; . ./.env; set +a; python -c "..."
+        channels: ('serverchan',)          # 加载后才可用
+
+    经 `bt_task.sh` 调用时它文件头已经 `source .env`，所以平时看不出问题；
+    但手工排查（`python3 scripts/monitor/alert_push_channel.py`）时环境是空的，
+    脚本会走「没有可用备用通道」分支、返回 0 —— **看起来像「无需告警」，实际是
+    「告警根本发不出去」**。这正是本脚本要防的那类静默失败，不能自己先犯。
+
+    已显式导出的环境变量优先（`setdefault` 语义），免得把调用方刻意覆盖的值改回去。
+    """
+    env_path = Path(os.environ.get("AQSP_ENV_FILE", "").strip() or (
+        Path(os.environ.get("AQSP_PROJECT_ROOT", str(_PROJECT_ROOT))).expanduser() / ".env"
+    ))
+    if not env_path.is_file():
+        return
+    try:
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        # 读不到 .env 不是致命错 —— 后面通道为空时会明确报出来，而不是假装成功。
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if not key or key in os.environ:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        os.environ[key] = value
 
 
 def _runtime_data_root() -> Path:
@@ -145,18 +187,26 @@ def build_markdown(st: dict, threshold: int) -> str:
         "",
     ]
     if st.get("errcode") == 850003:
+        # 历史错误码：旧的企微机器人通道（已于 2026-12-08 移除）。台账里仍可能
+        # 留着这条，照实说明「这条通道已经不在了」，别让人去找早已删掉的东西。
         lines += [
-            "企微智能机器人的「消息」使用权限**有有效期**，到期需创建者重新授权：",
+            "错误码 850003 来自**已移除的**企微机器人通道（2026-12-08 起推送改走 Server酱）。",
             "",
-            "https://work.weixin.qq.com/ai/aiHelper/authorizationList"
-            "?from=chat&forceInnerBrowser=1&aibotid=33776999438284667&type=6",
+            "⇒ 若台账最近仍记 850003，说明 runner 上的 `shortline_cloud.py` 还是旧版，"
+            "需要同步部署；新版失败码会变成 Server酱 的 `code=`。",
             "",
-            "（链接带时效，失效时重新触发一次发送即可在 `help_message` 里取到新的。）",
+            "当前通道的排查：",
+            "",
+            "1. `python3 research/shortline_cloud.py --health` 看台账与最近错误；",
+            "2. 在 runner 上确认 `SERVERCHAN_SENDKEY` 可用"
+            "（环境变量或 `shortline/serverchan_sendkey`）；",
+            "3. 检查 runner 上 `shortline/cron.log` 最近几轮的输出。",
         ]
     else:
         lines += [
             "1. `python3 research/shortline_cloud.py --health` 看台账与最近错误；",
-            "2. `wecom-cli identity whoami` 确认授权文件还在；",
+            "2. 在 runner 上确认 `SERVERCHAN_SENDKEY` 可用"
+            "（环境变量或 `shortline/serverchan_sendkey`）；",
             "3. 检查 runner 上 `shortline/cron.log` 最近几轮的输出。",
         ]
     lines += ["", "---", "", "> 本告警走**备用通道**发送（主通道就是坏的那个）。"]
@@ -223,13 +273,29 @@ def main(argv=None) -> int:
         print("[alert] DRY-RUN（未发送）\n---\n%s" % md)
         return 0
 
+    # 凭证在 `.env` 里，而 notifier 只读 os.environ —— 不加载就一条通道都没有。
+    _load_dotenv_if_needed()
+
     try:
+        from aqsp.notifier import configured_notification_channels
         from aqsp.notification_runtime import (
             dispatch_notification_once,
             notification_state_path,
         )
     except Exception as e:  # noqa: BLE001
         print("[alert] 无法加载通知模块: %s" % e, file=sys.stderr)
+        return 1
+
+    # 🔴 「一条备用通道都没配」必须报失败，不能当成「无需告警」返回 0。
+    # 否则最坏情况是：主通道挂了 + 备用通道没配 ⇒ 脚本安静地成功退出，
+    # 老大以为「没有告警就说明没事」，实际是一条告警都没发出去 ——
+    # 这正是 #728 要消灭的那种静默失败。
+    channels = configured_notification_channels()
+    if not channels:
+        print("[alert] 🔴 没有任何备用通道配置（检查 .env 的 SERVERCHAN_SENDKEY / "
+              "TELEGRAM_* / BARK_URL / PUSHPLUS_TOKEN / FEISHU_WEBHOOK_URL 等）",
+              file=sys.stderr)
+        print("[alert] ⇒ 需要告警但发不出去。这不等于「无需告警」。", file=sys.stderr)
         return 1
 
     # `kind` 带上 streak 天数：同一天重复跑不会重发，但天数增加时会再发一次
@@ -244,13 +310,17 @@ def main(argv=None) -> int:
         state_path=notification_state_path("data/notify_state.json"),
     )
     if not results:
-        # 全被去重拦下，或没有任何通道配置 —— 两者都不是「告警已送达」。
-        print("[alert] 未发送（已告警过或没有可用备用通道）")
+        # 走到这里说明有通道配置但 `dispatch_notification_once` 一条都没试 ——
+        # 唯一原因是去重拦下（今天已经用同样 streak 发过）。那算正常。
+        print("[alert] 今日已用相同 streak（%dd）告警过，跳过重发" % n)
         return 0
     if any(r.ok for r in results):
         _trim(path)
+        print("[alert] 告警已送达：%s"
+              % ", ".join(r.channel for r in results if r.ok))
         return 0
-    print("[alert] 🔴 所有备用通道都失败，告警未送达", file=sys.stderr)
+    print("[alert] 🔴 所有备用通道都失败，告警未送达（通道 %s）"
+          % ", ".join("%s=%s" % (r.channel, r.detail) for r in results), file=sys.stderr)
     return 1
 
 

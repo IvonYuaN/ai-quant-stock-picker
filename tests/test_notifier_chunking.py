@@ -35,53 +35,37 @@ def _ok_post():
     return mock_post
 
 
-def test_wechat_short_message_still_sends_a_single_identical_payload(
+def test_telegram_short_message_still_sends_a_single_payload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """短正文**仍只发一条** —— 修长文不能把短文的路径改掉。
+
+    这条原来测的是企微通道（`_send_wechat`），2026-12-08 企微已彻底移除；
+    `_post_chunked` 现在只剩 Telegram 一个使用方，等价断言搬到这里。
+    """
     _allow_posts(monkeypatch)
-    monkeypatch.setenv("WECHAT_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=t")
-    from aqsp.notifier import _send_wechat
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    from aqsp.notifier import _send_telegram
 
     markdown = "# 收盘总览\n\n- 结论一行"
     mock_post = _ok_post()
     with patch("requests.sessions.Session.post", mock_post):
-        result = _send_wechat(markdown)
+        result = _send_telegram(markdown)
 
     assert result is not None and result.ok
     assert mock_post.call_count == 1
-    assert mock_post.call_args.kwargs["json"]["markdown"]["content"] == compact_notification_markdown(
+    assert mock_post.call_args.kwargs["json"]["text"] == compact_notification_markdown(
         markdown
     )
 
 
-def test_wechat_long_message_is_split_instead_of_truncated(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_telegram_stops_at_first_failed_segment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """某段失败 ⇒ 立即停止并报出段号（不发半份报告、不静默成功）。"""
     _allow_posts(monkeypatch)
-    monkeypatch.setenv("WECHAT_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=t")
-    from aqsp.notifier import _send_wechat
-
-    markdown = _long_markdown()
-    compacted = compact_notification_markdown(markdown)
-    assert len(compacted) > DEFAULT_CHUNK_LIMIT, "夹具长度不足，测不到分段路径"
-
-    mock_post = _ok_post()
-    with patch("requests.sessions.Session.post", mock_post):
-        result = _send_wechat(markdown)
-
-    assert result is not None and result.ok
-    assert mock_post.call_count > 1
-    contents = [call.kwargs["json"]["markdown"]["content"] for call in mock_post.call_args_list]
-    assert all(len(content) <= DEFAULT_CHUNK_LIMIT for content in contents)
-    assert "segments" in result.detail
-    # 改造前 [:3800] 会丢掉后半截；这里断言尾部内容确实送到了
-    assert _SENTENCE in contents[-1]
-
-
-def test_wechat_stops_at_first_failed_segment(monkeypatch: pytest.MonkeyPatch) -> None:
-    _allow_posts(monkeypatch)
-    monkeypatch.setenv("WECHAT_WEBHOOK_URL", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=t")
-    from aqsp.notifier import _send_wechat
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    from aqsp.notifier import _send_telegram
 
     ok_response = MagicMock(status_code=200)
     failed_response = MagicMock(status_code=500, headers={"content-type": "text/plain"})
@@ -89,7 +73,7 @@ def test_wechat_stops_at_first_failed_segment(monkeypatch: pytest.MonkeyPatch) -
     mock_post = _ok_post()
     mock_post.side_effect = [ok_response, failed_response]
     with patch("requests.sessions.Session.post", mock_post):
-        result = _send_wechat(_long_markdown())
+        result = _send_telegram(_long_markdown())
 
     assert result is not None
     assert result.ok is False

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""云端一条龙：盘中检测 + 多模式推荐 → 企业微信私聊推送（runner 上跑，本地不开机也工作）。
+"""云端一条龙：盘中检测 + 多模式推荐 → 手机推送（runner 上跑，本地不开机也工作）。
 
 流程（cron 每 3 分钟触发一次）：
   1) 跑同目录 shortline_signal.py --once → JSON（K线核实几板/昨涨停 + 腾讯实时价 + A/B格）
   2) 取 new_hits（增量去重，防刷屏）
   3) 到点跑影子账户各时点（09:27 竞价 / 10:00 超跌 / 14:45 尾盘），
      把**每个模式推荐了什么**一并推进卡片 —— 推荐与记账同源，不另造一份口径
-  4) 组 markdown → wecom-cli aibot send 推给授权人
+  4) 组 markdown → Server酱 HTTPS POST 推到手机
   5) 交易时段守卫：周一~五 09:15~11:30 / 13:00~15:05 CST，午休/盘后静默
   6) 15:05 用 --recap 推当日收盘复盘
 
@@ -14,8 +14,9 @@
    ⇒ 老大看到的推送「永远只有打板」，而账本里竞价/超跌早就买了。
    现在时点信号落 `state/picks_<date>.json`，任何一张卡都带「今日各模式」全貌。
 
-推送走 runner 上已授权的 wecom-cli（WECOM_CLI_CONFIG_DIR 指向移植的授权目录），
-机器人「股票老狗」→ 授权人私聊，无需建群/Webhook/扫码。
+推送走 **Server酱**（`SERVERCHAN_SENDKEY` → `https://sctapi.ftqq.com/<key>.send`）。
+🔴 2026-12-08：彻底移除企业微信（`wecom-cli` 机器人）—— 那条通道要维护授权目录、
+权限还有有效期（850003 一过期就静默失败 8 个交易日），且告警没法走同一个坏通道。
 
 用法：
   python3 shortline_cloud.py              # 盘中检测+推（无新增且无新模式信号时静默）
@@ -33,6 +34,9 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -41,7 +45,9 @@ sys.path.insert(0, str(HERE))                 # 同目录模块（paper_* / mode
 import mode_card  # noqa: E402  (sys.path 注入后才可导入)
 
 SIGNAL_PY = HERE / "shortline_signal.py"
-WECOM_CONFIG = HERE / "personal"              # 从本机移植的 wecom-cli 授权目录
+# Server酱 SendKey 的兜底文件（runner 上没有 `.env`，见 `_sendkey()`）。
+# 部署脚本写 600 权限、单行 key；不入库。
+SENDKEY_FILE = HERE / "serverchan_sendkey"
 DB = "/opt/aqsp-runner/data/astocks_raw.db"
 CST = timezone(timedelta(hours=8))
 
@@ -395,11 +401,6 @@ def refresh_export() -> None:
         print("[arena] 前端产物刷新失败: %s" % e, file=sys.stderr)
 
 
-def _sh(cmd: list, env: dict | None = None, timeout: int = 60) -> tuple[int, str]:
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-    return p.returncode, p.stdout + p.stderr
-
-
 HEALTH_FILE = HERE / "push_health.json"   # 推送健康状态（只写本地，区分"无信号"vs"推送失败"）
 
 # 静默原因码（**固定枚举**）。只允许这些值进 push_health.json ——
@@ -445,16 +446,15 @@ def _save_health(h: dict) -> None:
 
 
 def _send_error_summary(rc: int, out: str) -> str:
-    """把 `wecom-cli` 的失败输出压成一行**带可操作信息**的错误摘要。
+    """把一次推送失败压成一行**带可操作信息**的错误摘要。
 
-    🔴 为什么不能直接 `out[:150]`：`wecom-cli` 的失败 JSON 里 `errcode` 在前、
-    `help_message`（**含续期/修复链接**）在尾部。按字节截断必然把链接切掉 ——
-    实测 850003 只留下 `…more info at https://open.work.`，而真正的
-    「当前机器人「消息」使用权限已过期，点这里续期」整段没了。
+    🔴 为什么不能直接 `out[:150]`：失败信息里「是什么错」在前、**「怎么修」在后**。
+    按字节截断必然把后半段切掉。实测（旧的 wecom-cli 通道）850003 只留下
+    `…more info at https://open.work.`，而真正的「权限已过期，点这里续期」整段没了。
     结果是面板上写着「推送失败」，却把「怎么修」删了（M36）。
 
-    所以先尝试解析 JSON，按 `errcode` + `errmsg` + `help_message` 重组；
-    解析不出来（traceback 之类的纯文本）才退回截断，并保留尾部 ——
+    所以：能解析出 JSON 就按 `code`/`errcode` + `message`/`errmsg` + `info` 重组；
+    解析不出来（traceback、urllib 异常之类的纯文本）才退回截断，并**保留尾部** ——
     异常类型/原因通常在末尾，头部多是重复的路径。
     """
     head = "send rc=%d" % rc
@@ -465,19 +465,26 @@ def _send_error_summary(rc: int, out: str) -> str:
         doc = None
     if isinstance(doc, dict):
         parts = [head]
-        code = doc.get("errcode")
-        if isinstance(code, int) and not isinstance(code, bool):
-            parts.append("errcode=%d" % code)
-        errmsg = doc.get("errmsg")
-        if isinstance(errmsg, str) and errmsg.strip():
-            # errmsg 里的 `hint: [...]` / `from ip:` 是给企微排查用的，
-            # 对用户毫无用处却占几十字 —— 去掉，把预算留给链接。
-            cleaned = re.sub(r",?\s*hint:\s*\[[^\]]*\]", "", errmsg)
-            cleaned = re.sub(r",?\s*from ip:\s*\S+", "", cleaned)
-            cleaned = re.sub(r",?\s*more info at\s*https?://\S+", "", cleaned)
-            cleaned = " ".join(cleaned.strip().strip(",").split())
-            if cleaned:
-                parts.append(cleaned[:100])
+        # 不同推送服务的失败码字段名不同（serverchan 用 code/errno，
+        # 旧 wecom-cli 用 errcode）。**逐个都认**，否则摘要会漏掉真正的错误码。
+        for key in ("code", "errcode", "errno"):
+            val = doc.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and val != 0:
+                parts.append("%s=%d" % (key, val))
+                break
+        for key in ("message", "errmsg", "info"):
+            val = doc.get(key)
+            if isinstance(val, str) and val.strip():
+                # `hint: [...]` / `from ip:` / `more info at <url>` 是服务端排查用的
+                # 噪声（企微最典型），对用户毫无用处却占几十字预算 —— 去掉，
+                # 把预算留给真正可操作的 help_message 链接。
+                cleaned = re.sub(r",?\s*hint:\s*\[[^\]]*\]", "", val)
+                cleaned = re.sub(r",?\s*from ip:\s*\S+", "", cleaned)
+                cleaned = re.sub(r",?\s*more info at\s*https?://\S+", "", cleaned)
+                cleaned = " ".join(cleaned.replace("\\n", " ").split())
+                if cleaned and cleaned.upper() != "SUCCESS":
+                    parts.append(cleaned[:120])
+                    break
         help_msg = doc.get("help_message")
         if isinstance(help_msg, str) and help_msg.strip():
             # help_message 自带换行与 markdown 链接。压成单行便于页面展示，
@@ -694,33 +701,102 @@ def _silence_reason(picks: dict) -> str:
     return "no_pushable" if n_fill else "no_fill"
 
 
-def wecom_send(md: str) -> bool:
-    """经 runner 上已授权的 wecom-cli，以「股票老狗」机器人身份私聊推给授权人。"""
-    env = dict(os.environ)
-    env["WECOM_CLI_CONFIG_DIR"] = str(WECOM_CONFIG)
-    rc, out = _sh(["wecom-cli", "identity", "whoami"], env=env)
-    cid = None
+def _sendkey() -> str:
+    """取 Server酱 SendKey：环境变量优先，其次同目录 `serverchan_sendkey` 文件。
+
+    🔴 runner 上**没有 `.env`**（实测），也没有 `aqsp` 包 —— 所以不能走
+    `aqsp.notifier`。key 只能从这两处取：cron 的显式环境，或一个 600 权限的
+    单行文件（由部署脚本放进去，不入库）。
+
+    取不到时**返回空串**，由调用方记成失败（`_record_health(False, ...)`）。
+    绝不能静默当成功 —— 那正是 #728 要消灭的那类失败。
+    """
+    key = (os.environ.get("SERVERCHAN_SENDKEY") or "").strip()
+    if key:
+        return key
     try:
-        d = json.loads(out[out.index("{"):])
-        ctx = d.get("extra_identity_context", "")
-        seg = ctx.split("授权真人用户身份", 1)
-        if len(seg) > 1:
-            m = re.search(r"ID[:：]\s*([A-Za-z0-9_-]+)", seg[1].split("CLI 调用")[0])
-            cid = m.group(1) if m else None
-    except Exception:
-        pass
-    if not cid:
-        print("[cloud] 取不到授权人 chat_id，跳过推送: %s" % out[:200], file=sys.stderr)
-        _record_health(False, "no_chat_id: " + out[:150])
+        key = SENDKEY_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    # 文件里允许带注释行/空行（部署时手写容易带），只取第一段非空非注释。
+    for line in key.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            return line
+    return ""
+
+
+def _push_title(md: str) -> str:
+    """从卡片正文取一个推送标题（Server酱在通知栏只显示 title）。
+
+    取第一个 markdown 标题；没有就退到首行前 40 字。**不去猜内容** ——
+    标题只负责让人在通知栏认出「是哪条」，正文才是全部信息。
+    """
+    for line in md.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("#"):
+            return line.lstrip("#").strip()[:48] or "短线推送"
+        return line[:48]
+    return "短线推送"
+
+
+def push_send(md: str) -> bool:
+    """把卡片推到老大手机 —— 走 **Server酱**（`https://sctapi.ftqq.com/<key>.send`）。
+
+    🔴 2026-12-08 起彻底不用企业微信：原来的 `wecom-cli` 机器人通道要维护授权
+    目录，权限还有有效期（850003 一过期就静默失败 8 个交易日），而告警又不能
+    走同一个坏掉的通道（自报警死循环）。Server酱只要一个 key、一条 HTTPS POST，
+    失败有明确 JSON 错误码，最省心。
+
+    这里**不 import `aqsp`**：runner 上没有这个包（实测）。只用标准库，
+    runner 的 `venv` 里连 `requests` 都不必依赖。
+    """
+    key = _sendkey()
+    if not key:
+        msg = ("未配置 SERVERCHAN_SENDKEY：环境变量为空，且 %s 不存在。"
+               "推送**没有发出**（这不是「无需推送」）。" % SENDKEY_FILE.name)
+        print("[cloud] %s" % msg, file=sys.stderr)
+        _record_health(False, msg)
         return False
-    payload = json.dumps({"chat_id": cid, "msg_type": "markdown",
-                          "markdown": {"content": md}}, ensure_ascii=False)
-    rc, out = _sh(["wecom-cli", "message", "aibot", "send", "--json", payload], env=env)
-    ok = '"success": true' in out or '"success":true' in out
+
+    title = _push_title(md)
+    body = md
+    data = urllib.parse.urlencode({"title": title, "desp": body}).encode("utf-8")
+    url = "https://sctapi.ftqq.com/%s.send" % key
+    rc, out = 0, ""
+    try:
+        req = urllib.request.Request(
+            url, data=data,
+            headers={"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            out = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        rc = e.code
+        try:
+            out = e.read().decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001
+            out = str(e)
+    except Exception as e:  # noqa: BLE001  (URLError / timeout / ssl …)
+        rc = 1
+        out = "%s: %s" % (type(e).__name__, e)
+
+    ok = False
+    if rc == 0:
+        try:
+            doc = json.loads(out[out.index("{"):])
+        except (ValueError, json.JSONDecodeError):
+            doc = None
+        # 🔴 Server酱的成功判据是 `code == 0`。**不能只看 HTTP 200** ——
+        # 它出错时也常返 200，错误只在 body 里（`code` 非 0）。
+        ok = isinstance(doc, dict) and doc.get("code") == 0
     if not ok:
-        print("[cloud] wecom send rc=%d: %s" % (rc, out[:300]), file=sys.stderr)
-    _record_health(ok, "" if ok else _send_error_summary(rc, out))
-    return ok
+        print("[cloud] serverchan send rc=%d: %s" % (rc, out[:300]), file=sys.stderr)
+        _record_health(False, _send_error_summary(rc, out))
+        return False
+    _record_health(True, "")
+    return True
 
 
 # ---------------- 推送去重（跨进程） ----------------
@@ -833,7 +909,7 @@ def build_markdown(det: dict) -> str:
 
 
 # 复盘卡每栏最多列几只。与 `mode_card.MAX_ROWS` 同一个理由：
-# 企业微信 markdown 一屏约 20 行，超了要滑屏才看得完，等于没推。
+# 手机通知/详情页一屏约 20 行，超了要滑屏才看得完，等于没推。
 MAX_RECAP_ROWS = 8
 
 
@@ -1100,7 +1176,7 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 0
 
-    ok = wecom_send(md)
+    ok = push_send(md)
     print("[cloud] push %s（%s）\n---\n%s" % ("OK" if ok else "FAIL", why, md))
     if ok:
         state["codes"] = sorted(set(state.get("codes") or []) | {c for c in codes if c})

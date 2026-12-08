@@ -678,11 +678,11 @@ case "$ACTION" in
         run_best_effort_script "${PROJECT_ROOT}/scripts/fetch_push_health.sh"
         # 🔴 回流**之后**立刻检查推送通道是否连续失败（#728）。
         #
-        # 为什么必须在这里、而不是让老大去看面板：11-25 起企微机器人「消息」权限
-        # 过期，连续 8 个交易日、18 次推送全部失败而无人发现 —— 因为失败只躺在
+        # 为什么必须在这里、而不是让老大去看面板：11-25 起当时的推送通道（企微机器人）
+        # 权限过期，连续 8 个交易日、18 次推送全部失败而无人发现 —— 因为失败只躺在
         # runner 的 cron.log 里，而唯一会「主动通知」的渠道正是坏掉的那个。
-        # 这个脚本走**备用通道**（serverchan / 微信 webhook / telegram / bark），
-        # 与主通道解耦，主通道全挂时它仍然能送出去。
+        # 这个脚本走**备用通道**（serverchan / telegram / bark / pushplus 等，
+        # 见 `aqsp.notifier`），与主通道解耦，主通道全挂时它仍然能送出去。
         #
         # 用 run_best_effort_cmd 而非 run_python_script：它退出码 1 表示
         # 「需要告警但所有备用通道都失败」，那是真故障，值得记 WARN；

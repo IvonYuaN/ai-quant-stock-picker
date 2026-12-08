@@ -394,7 +394,6 @@ class TestConfigurationIntegration:
             "TELEGRAM_BOT_TOKEN": "telegram_token",
             "TELEGRAM_CHAT_ID": "123456",
             "SERVERCHAN_SENDKEY": "serverchan_key",
-            "WECHAT_WEBHOOK_URL": "https://wechat.example.com",
             "FEISHU_WEBHOOK_URL": "https://feishu.example.com",
             "GENERIC_WEBHOOK_URL": "https://generic.example.com",
             "BARK_URL": "https://bark.example.com",
@@ -413,7 +412,6 @@ class TestConfigurationIntegration:
         assert settings.telegram_bot_token == "telegram_token"
         assert settings.telegram_chat_id == "123456"
         assert settings.serverchan_sendkey == "serverchan_key"
-        assert settings.wechat_webhook_url == "https://wechat.example.com"
         assert settings.feishu_webhook_url == "https://feishu.example.com"
         assert settings.generic_webhook_url == "https://generic.example.com"
         assert settings.bark_url == "https://bark.example.com"

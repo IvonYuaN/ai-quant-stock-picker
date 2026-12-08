@@ -397,7 +397,9 @@ def _notify_checks() -> list[DoctorCheck]:
             os.getenv("TELEGRAM_CHAT_ID", "").strip(),
         ),
         "serverchan": (os.getenv("SERVERCHAN_SENDKEY", "").strip(),),
-        "wechat": (os.getenv("WECHAT_WEBHOOK_URL", "").strip(),),
+        # 企微通道已于 2026-12-08 移除（推送改走 Server酱）。留在这里会让
+        # `--doctor` 报「notify:wechat configured」，而那条通道根本不存在 ——
+        # 体检结果说「配好了」、实际永远发不出去，正是要消灭的那类假绿。
         "feishu": (os.getenv("FEISHU_WEBHOOK_URL", "").strip(),),
         "dingtalk": (os.getenv("DINGTALK_WEBHOOK_URL", "").strip(),),
         "pushplus": (os.getenv("PUSHPLUS_TOKEN", "").strip(),),

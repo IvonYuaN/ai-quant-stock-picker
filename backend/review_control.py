@@ -26,7 +26,10 @@ SETTINGS_FILENAME = "review_settings.json"
 
 # 业务约束常量
 MODES = ("auto", "manual")
-ALLOWED_CHANNELS = frozenset({"inapp", "wecom", "email", "webhook"})
+# 🔴 2026-12-08：移除 `wecom`。企微机器人通道已从全仓下线（推送改走 Server酱），
+# 留着这个枚举值会让控制面「校验通过」一个根本发不出去的渠道 —— 配置看起来合法、
+# 复盘通知却永远到不了。渠道枚举必须只包含**当前真的会送达**的通道。
+ALLOWED_CHANNELS = frozenset({"inapp", "email", "webhook"})
 ALLOWED_TIMEZONE = "Asia/Shanghai"
 MAX_PROMPT_LENGTH = 2000
 MIN_RETENTION_DAYS = 1

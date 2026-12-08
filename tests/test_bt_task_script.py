@@ -87,8 +87,9 @@ def test_bt_task_usage_lists_fetch_runner_artifacts() -> None:
 def test_bt_task_fetch_runner_artifacts_alerts_push_channel_after_pull() -> None:
     """#728：回流之后必须检查推送通道是否连续失败。
 
-    11-25 起企微机器人权限过期，连续 8 个交易日 18 次推送全失败而无人发现 ——
-    因为失败只躺在 runner 的 cron.log，而唯一会主动通知的渠道正是坏掉的那个。
+    11-25 起推送通道（当时是企业微信机器人）权限过期，连续 8 个交易日 18 次
+    推送全失败而无人发现 —— 因为失败只躺在 runner 的 cron.log，而唯一会主动
+    通知的渠道正是坏掉的那个。
     """
     script = (PROJECT_ROOT / "scripts" / "bt_task.sh").read_text(encoding="utf-8")
     branch = _branch(script, "fetch-runner-artifacts")

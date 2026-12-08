@@ -85,11 +85,6 @@ class NotificationSettings(BaseSettings):
         validation_alias=AliasChoices("SERVERCHAN_SENDKEY", "AQSP_SERVERCHAN_SENDKEY"),
         description="Server酱 SendKey",
     )
-    wechat_webhook_url: str = Field(
-        default="",
-        validation_alias=AliasChoices("WECHAT_WEBHOOK_URL", "AQSP_WECHAT_WEBHOOK_URL"),
-        description="企业微信 Webhook URL",
-    )
     feishu_webhook_url: str = Field(
         default="",
         validation_alias=AliasChoices("FEISHU_WEBHOOK_URL", "AQSP_FEISHU_WEBHOOK_URL"),
