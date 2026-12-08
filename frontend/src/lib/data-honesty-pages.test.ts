@@ -195,6 +195,21 @@ const alertInbox = pageSource("src/components/aqsp/AlertInbox.tsx");
 export const alertHeaderDistinguishesError = alertInbox.includes("提醒数量未知");
 
 /**
+ * M34（事件簿损坏被读成「从未检查」，2026-12-08）。
+ *
+ * 后端 `_save()` 会从磁盘回读 `last_checked_at` 再整份重写；文件损坏时回读得到
+ * `null`，写回去就把「最近一次检查」抹成 `null`。`AlertInbox` 原本把
+ * `last_checked_at === null` 一律读成「尚未检查」—— 簿坏了被说成「系统没跑过」。
+ * 现在后端另发 `check_state_damaged`，页面必须据此换文案。
+ */
+export const alertInboxDistinguishesDamagedCheckState =
+  alertInbox.includes("checkStateUnknown") &&
+  alertInbox.includes("状态未知（事件簿损坏）") &&
+  alertInbox.includes("这不等于「从未检查过」");
+export const alertViewOnlyTrustsExplicitDamageFlag =
+  pageSource("src/lib/alert-view.ts").includes("check_state_damaged === true");
+
+/**
  * M21（信号页把「没拿到」渲染成 0，2026-11-25）。
  *
  * `overall: {...} | null` 在 `available:false` 与「零已结算」两种情况下都是 null；

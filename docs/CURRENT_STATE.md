@@ -696,6 +696,19 @@
   明写「不代表其余指数不存在」。后端 5 条 + 前端 3 条守卫，反向验证均转红归位
   （含「把 `getEnvelope` 改回 `get` ⇒ `globalIndicesUsesEnvelope` 转红」）。
   同样不进今晚 `668532a2` release。
+- **提醒事件簿损坏被读成「从未检查」（M34，已修）**：`alert_events._save()` 每次写入都先从
+  磁盘回读 `last_checked_at` / `last_check` 再整份重写。`_load()` 在文件损坏时返回 `[]`
+  （另存 `.corrupt` 保留现场），但那个保护只挡住「读到什么」，**没挡住随后用空簿整份重写**
+  —— 回读得到 `None`，写回去就把「最近一次检查」抹成 `null`。前端 `AlertInbox` 把
+  `last_checked_at === null` 一律读成「尚未检查 / 今天尚未完成检查」，用户以为系统从没跑过，
+  真相是簿坏了、检查结果丢了。与 #716 / M28 / M30 / M31 / M32 / M33 同构。修法：
+  `_read_doc()` 返回 `(events, damaged)` 把「读不出来」交给写入方（异常捕 `ValueError`，
+  `UnicodeDecodeError` 是其子类而非 `JSONDecodeError`）；`_save()` 在损坏时写
+  `check_state_damaged: true` 并在覆盖前存 `.corrupt`（`_load()` 不再当场改名，否则同请求内
+  后续读取看不到损坏态）；`_read_field()` 用哨兵区分「读不出来」与「确实没有」，
+  `FileNotFoundError` 单列（文件不存在 = 从未检查，不是损坏）；端点 `data` 带该标记，
+  前端 `AlertInbox` 印「状态未知（事件簿损坏）」+ 明写「这不等于从未检查过」。
+  后端 5 条 + 前端 2 条守卫，反向验证均转红归位。同样不进今晚 `668532a2` release。
 
 **`outputs/`（阶段产物）**
 - 属本地工作区产物，`outputs/` 已被 `.gitignore`；不在仓库历史中，按需本地清理即可。
