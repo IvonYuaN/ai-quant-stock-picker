@@ -37,6 +37,8 @@ from aqsp.news.catalysts import (
     _classify_title,
     _select_diverse_events,
     build_catalyst_report,
+    CATALYST_FAILURE_CODES,
+    CATALYST_FAILURE_DETAILS,
     deserialize_catalyst_report,
     format_catalyst_notification,
     _akshare_global_news,
@@ -3249,3 +3251,43 @@ def test_blank_cache_path_resolves_to_none(monkeypatch) -> None:
 
     assert catalysts._resolve_catalyst_cache_path("") is None
     assert catalysts._resolve_catalyst_cache_path("   ") is None
+
+
+def test_catalyst_failure_reason_distinguishes_missing_from_corrupt(tmp_path: Path) -> None:
+    """#716：缺文件 vs JSON 损坏必须给出不同失败码，不能都折成 no_data。"""
+    missing = tmp_path / "missing.json"
+    reasons: list[str] = []
+    assert load_catalyst_report_artifact(missing, failure_reason=reasons) is None
+    assert reasons == ["no_artifact"]
+
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{not json", encoding="utf-8")
+    reasons = []
+    assert load_catalyst_report_artifact(corrupt, failure_reason=reasons) is None
+    assert reasons == ["corrupt"]
+
+    not_object = tmp_path / "not_object.json"
+    not_object.write_text("[]", encoding="utf-8")
+    reasons = []
+    assert load_catalyst_report_artifact(not_object, failure_reason=reasons) is None
+    assert reasons == ["not_object"]
+
+
+def test_catalyst_failure_codes_have_details_and_frontend_labels() -> None:
+    """#716 跨语言守卫：每个后端失败码必须有中文详情 + 前端标签。
+
+    后端新增码而前端漏标 ⇒ 页面显示「来源状态未记录」，把取数失败藏起来。
+    参照 SKIP_CODES 守卫的做法，在这里把两侧钉在一起。
+    """
+    assert len(set(CATALYST_FAILURE_CODES)) == len(CATALYST_FAILURE_CODES)
+    assert set(CATALYST_FAILURE_CODES) == set(CATALYST_FAILURE_DETAILS), (
+        "失败码与详情表不一致"
+    )
+    for code in CATALYST_FAILURE_CODES:
+        detail = CATALYST_FAILURE_DETAILS[code]
+        assert isinstance(detail, str) and len(detail) >= 8, f"{code} 详情太短"
+
+    frontend = Path(__file__).resolve().parents[1] / "frontend/src/lib/catalyst-sector-view.ts"
+    source = frontend.read_text(encoding="utf-8")
+    for code in CATALYST_FAILURE_CODES:
+        assert f'["{code}",' in source, f"前端缺 {code} 的中文标签（#716）"

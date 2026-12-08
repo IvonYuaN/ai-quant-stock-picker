@@ -37,7 +37,7 @@ export const catalystSectorViewContract = {
   historyIsExplicit: html.includes("历史报告 · 非今日信号"),
   sourceFailureIsIndependentOfDate: html.includes("部分来源缺失"),
   defaultEvidenceIsCollapsed: html.includes('<details class="aq-catalyst-evidence">') && !html.includes(" open="),
-  noReportIsDifferentFromHealthyEmpty: missing.includes("催化报告尚未生成") && render({ source_status: "ok", events: [] }).includes("当前报告没有催化事件"),
+  noReportIsDifferentFromHealthyEmpty: missing.includes("报告尚未生成") && render({ source_status: "ok", events: [] }).includes("当前报告没有催化事件"),
   noReportDoesNotExposeRuntimeCommands: !missing.includes("news-catalysts") && !html.includes("private operational command"),
   readFailureKeepsDatedEvidenceWithoutDuplicateWarning: failed.includes("仍显示上次成功读取的报告") && failed.includes("半导体政策材料") && failed.includes("2020-01-01") && (failed.match(/aq-state-warn/g) ?? []).length === 1,
   failureWithoutDataKeepsRetry: render(null, "请求失败").includes("重试") && !render(null, "请求失败").includes("暂无可聚合"),
@@ -46,6 +46,18 @@ export const catalystSectorViewContract = {
   generationCannotInventReportDate: unknown.reportDate === "未记录有效日期" && !unknown.current,
   validCurrentReportIsRecognized: current.current && current.dateStatus === "当日报告" && current.sourceOk,
   futureDateIsNotCurrent: !future.current && future.dateStatus.includes("异常"),
+  // #716：后端 11 个失败码必须逐码有具体中文标签，且不能显示成健康的「暂无催化」。
+  allFailureCodesHaveConcreteLabels: ["no_artifact", "unreadable", "corrupt", "not_object",
+    "schema_stale", "retired_source", "deserialize_failed", "date_mismatch",
+    "invalid_timestamp", "future_timestamp", "too_old"]
+    .every((code) => {
+      const label = catalystReportMetadata({ source_status: code, events: [] }).sourceLabel;
+      return label !== "来源状态未记录" && !label.includes("尚未生成") || code === "no_artifact";
+    }),
+  readFailureIsNotShownAsHealthyEmpty: (() => {
+    const html = render({ source_status: "corrupt", warnings: ["报告 JSON 损坏"], events: [] });
+    return html.includes("报告 JSON 损坏") && !html.includes("暂无可聚合的板块催化");
+  })(),
   invalidCalendarDateIsRejected: !catalystReportMetadata({ date: "2026-02-30", events: [] }, "2026-10-23").current && catalystReportMetadata({ date: "2026-02-30", events: [] }).reportDate === "未记录有效日期",
   javascriptAndDataLinksAreRejected: !catalystSourceUrl("javascript:alert(1)") && !catalystSourceUrl("data:text/html,a") && !catalystSourceUrl("/relative"),
   invalidLinkRendersSourceWithoutAnchor: !render({ ...report, events: [{ ...event, url: "javascript:alert(1)" }] }).includes("javascript:") && render({ ...report, events: [{ ...event, url: "javascript:alert(1)" }] }).includes("来源：原文来源"),
