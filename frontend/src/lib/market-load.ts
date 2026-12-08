@@ -50,6 +50,13 @@ export async function loadMarketSections(
         const payload = value as { unavailable_reason?: string } | null;
         input.emotion = value as never;
         input.emotionUnavailableReason = payload?.unavailable_reason ?? "";
+      } else if (key === "overview") {
+        // 🔴 同一个「200 + 空载荷」问题在 overview 上也有：宽度取不到时
+        // `sentiment` 只剩空对象，后端把原因写在 `sentiment_unavailable_reason`。
+        // 不取出来，页面只能写「涨跌家数未返回」，读不出是源挂了还是盘前。
+        const payload = value as { sentiment_unavailable_reason?: string } | null;
+        input.overview = value as never;
+        input.overviewUnavailableReason = payload?.sentiment_unavailable_reason ?? "";
       } else {
         input[key] = value as never;
       }

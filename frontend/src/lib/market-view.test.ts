@@ -439,4 +439,33 @@ export const sectorFlowHeadTailContract = {
     const view = buildMarketView({ emotion: null });
     return view.emotion === null && view.unavailableReasons.emotion === undefined;
   })(),
+  /* ---- M32：overview 的宽度失败原因同样要透出（与 emotion 同一类 200+空载荷） ---- */
+  breadthUpstreamFailureIsExposed: (() => {
+    const view = buildMarketView({
+      // 宽度取不到时后端 sentiment 只剩空对象，原因在另一个字段里。
+      overview: { ...overviewFixture, sentiment: emptySentiment },
+      overviewUnavailableReason: "全A逐只行情取数失败：东财 clist 未返回",
+    });
+    return (
+      view.breadth === null &&
+      view.unavailableReasons.overview === "全A逐只行情取数失败：东财 clist 未返回"
+    );
+  })(),
+  breadthHealthyEmptyHasNoUpstreamFailure: (() => {
+    const view = buildMarketView({ overview: { ...overviewFixture, sentiment: emptySentiment } });
+    return view.breadth === null && view.unavailableReasons.overview === undefined;
+  })(),
+  /* 两个源的原因不能互相顶掉：emotion 失败不该把 overview 的原因也写成自己的。 */
+  bothReasonsCoexist: (() => {
+    const view = buildMarketView({
+      emotion: null,
+      emotionUnavailableReason: "涨停池取数失败（20260801）",
+      overview: { ...overviewFixture, sentiment: emptySentiment },
+      overviewUnavailableReason: "全A逐只行情取数失败",
+    });
+    return (
+      view.unavailableReasons.emotion === "涨停池取数失败（20260801）" &&
+      view.unavailableReasons.overview === "全A逐只行情取数失败"
+    );
+  })(),
 };

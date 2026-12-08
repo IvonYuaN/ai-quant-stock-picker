@@ -265,6 +265,14 @@ export interface FilterVerdict {
 
 export interface MarketOverview {
   sentiment: MarketSentiment; sectors: SectorFlow[]; updated: string;
+  /**
+   * 🔴 后端自报的「市场宽度取不到」原因（空串 = 后端没说宽度失败）。
+   *
+   * `_sentiment()` 只挑白名单字段，涨停池的 `unavailable_reason` 在那一层就被丢了；
+   * 于是「全A逐只行情取不到」与「非交易时段宽度还没算出来」在页面上都是同一句
+   * 「涨跌家数未返回」。这个字段专门补上那一层，让用户知道该不该刷新重试。
+   */
+  sentiment_unavailable_reason?: string;
 }
 
 // 短线情绪：连板梯队 / 最高连板 / 炸板率 / 封板率 / 晋级率 / 涨跌停家数 + 连板股清单（客观公开榜单）
