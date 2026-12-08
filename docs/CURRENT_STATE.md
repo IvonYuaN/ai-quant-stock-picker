@@ -470,7 +470,11 @@
   链路四段：`scripts/data/fetch_push_health.sh`（顶层 symlink）回流 runner 的
   `shortline/push_health.json` → `daily_pipeline._step_pull_push_health`（best-effort，
   排在收盘复盘之前）→ `backend/push_health_bridge.py` → `GET /api/aqsp/push-health`
-  → 数据页「04 · 推送状态」。
+  → 数据页「04 · 推送状态」+ 今日研究台结论区一行「推送」。
+  两个落点分工：今日研究台只给一行结论 + 「明细」链接（用户是在那里问「怎么没推」的），
+  数据页给原因分布表。**两处都按 `meta.historical` 门控**：推送健康只描述今天，
+  切到历史日期时渲染「今日静默 N 次」会被读成那天的状态（张冠李戴），
+  数据页改为显式说明「当前是历史日期视图」而不是照旧渲染。
   🔴 与影子账户回流的关键差异：这份产物的价值是「最近一次状态是什么」，**旧不等于该丢**。
   脚本只在「远端缺产物 / 缺 date / 计数全缺 / 落盘校验失败」时不覆盖（exit 2），
   以及「远端 date 早于本地」时拒绝回退（exit 3）；**记录很旧照拉** —— 在回流层拦掉它，

@@ -53,6 +53,9 @@ export function DataPage() {
   const source = data.source;
   const pushView = buildPushHealthView(pushHealth, pushHealthError);
   const universe = data.universe;
+  // 推送状态只描述「今天」：切到历史日期时它和本页的研究日期无关，
+  // 直接渲染「今日静默 N 次」会被读成那天的状态（张冠李戴）。
+  const historical = data.meta?.historical ?? false;
   const funnel = universe
     ? [
         ["全池", universe.total],
@@ -185,6 +188,12 @@ export function DataPage() {
           <Tag>静默 {pushView.counts.skip}</Tag>
           <Tag>失败 {pushView.counts.fail}</Tag>
         </div>
+        {historical ? (
+          <p className="aq-note">
+            当前是历史日期视图，推送状态只描述今天（{pushHealth?.today ?? "今日"}）；
+            要判断「今天为什么没推」请切回今天。
+          </p>
+        ) : null}
         {pushView.detail ? <p className="aq-note">{pushView.detail}</p> : null}
         {pushView.skipRows.length > 0 ? (
           <div className="aq-table-wrap">

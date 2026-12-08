@@ -21,6 +21,7 @@ import { formatAqspTime, isAqspSnapshotStale, useWorkspaceSnapshot } from "./use
 import { SnapshotRefreshWarning } from "./SnapshotRefreshWarning";
 import { ReviewExportButton } from "./ReviewExportButton";
 import { CandidateSummary } from "./CandidateSummary";
+import { PushHealthLine } from "./PushHealthLine";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { TodayStrategyBoard, StrategyRecordDetails } from "./TodayStrategyBoard";
 import type { AqspSnapshot } from "@/types/aqsp";
@@ -169,7 +170,7 @@ function PhaseStrip({ view }: { view: DailyView }) {
 }
 
 /** 常驻块：市场环境 → 跨市主线 → 结论 → 门禁 → 阶段。不随页签变化。 */
-function PersistentBlock({ view }: { view: DailyView }) {
+function PersistentBlock({ view, historical }: { view: DailyView; historical: boolean }) {
   return (
     <div className="aq-persistent">
       <CrossMarketStrip view={view} />
@@ -193,6 +194,8 @@ function PersistentBlock({ view }: { view: DailyView }) {
             <b>研究链</b>
             <span>{view.chain.detail}</span>
           </p>
+          {/* 推送状态只描述「今天」。历史日期下不渲染 —— 拿今天的状态冒充那天是红线。 */}
+          {historical ? null : <PushHealthLine />}
           {view.isEmptyObservation ? (
             <ToneCallout
               tone="warn"
@@ -324,7 +327,7 @@ export function TodayWorkspace() {
               {" "}页。
             </p>
           </section>
-          <PersistentBlock view={view} />
+          <PersistentBlock view={view} historical={data?.meta?.historical ?? false} />
           <CandidateSummary view={view} onPick={setPicked} />
         </>
       )}
