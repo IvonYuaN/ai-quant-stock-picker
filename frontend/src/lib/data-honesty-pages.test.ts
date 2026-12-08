@@ -252,6 +252,24 @@ export const signalsHasNoBlanketNoRecordsClaim = !signalsPageSource.includes(
 export const signalsSaysUnsettledWhenRecordsExist = signalsPageSource.includes('"未结算"');
 
 /**
+ * M28：台账**读不到**时仍渲染下面的空态，把取数失败说成确实为空（2026-12-08）。
+ *
+ * `performance_bridge._unavailable()` 为了让前后端字段同名，仍填
+ * `strategies:[]` / `recent_picks:[]` / `status_counts:{}` /
+ * `cold_start.independent_signal_days:0`。页面原来只加一段「台账尚未可用」
+ * 说明就继续渲染，于是同一屏出现「0 天」「无记录」「还没有可展示的已了结信号」。
+ * 这组断言锁住：`!data.available` 必须**早退**，且早退块不得包含任何数据段。
+ */
+const unavailableBlock = signalsPageSource.match(
+  /if \(!data\.available\) \{[\s\S]*?\n  \}\n\n  return \(/,
+);
+export const signalsUnavailableReturnsBeforeDataSections = Boolean(unavailableBlock)
+  && unavailableBlock![0].includes("台账尚未可用")
+  && !unavailableBlock![0].includes('aria-label="信号新鲜度"');
+export const signalsUnavailableLabelsPlaceholderZeros =
+  signalsPageSource.includes("下面的 0 与「无记录」都不代表实际为空");
+
+/**
  * M26（监控页失败后仍显示「正在读取」，2026-11-25）。
  *
  * 原写法 `{error ? …}{!followups ? <LoadingState/> : null}`：请求失败时

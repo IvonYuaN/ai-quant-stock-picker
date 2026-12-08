@@ -63,20 +63,29 @@ export function SignalsPage() {
   // 「台账有信号但没结算」与「没有信号记录」是两个态，不能共用一句话。
   const strategyGap = strategyEmptyNotice(Object.entries(data.status_counts ?? {}));
 
-  return (
-    <div className="aq-page aq-module-page">
-      <header className="aq-page-head">
-        <div>
-          <p className="aq-eyebrow"><Radio aria-hidden="true" /> AQSP · 研究模块</p>
-          <div className="aq-title-row">
-            <h1>信号</h1>
-            <strong>{data.overall ? `${data.overall.observations} 条` : "条数未知"}</strong>
-          </div>
-          <p className="aq-page-sub">策略信号的台账：何时发生、命中与否、各策略跑到多少独立信号日。</p>
+  const header = (
+    <header className="aq-page-head">
+      <div>
+        <p className="aq-eyebrow"><Radio aria-hidden="true" /> AQSP · 研究模块</p>
+        <div className="aq-title-row">
+          <h1>信号</h1>
+          <strong>{data.overall ? `${data.overall.observations} 条` : "条数未知"}</strong>
         </div>
-      </header>
+        <p className="aq-page-sub">策略信号的台账：何时发生、命中与否、各策略跑到多少独立信号日。</p>
+      </div>
+    </header>
+  );
 
-      {!data.available ? (
+  // 🔴 取数失败 ≠ 确实为空。`performance_bridge._unavailable()` 为了让字段同名，
+  // 仍会填 `strategies:[]` / `recent_picks:[]` / `status_counts:{}` /
+  // `cold_start.independent_signal_days:0` 这些占位值。原来只加一段状态说明就继续
+  // 往下渲染，下面的「无记录」「0 天」「还没有…信号」就会把「台账读不到」
+  // 说成「跑了但一条都没有」—— 与 #716 催化报告同一类错误。
+  // 这里必须早退：台账不可用时，下面的数字一个都不能冒充已知。
+  if (!data.available) {
+    return (
+      <div className="aq-page aq-module-page">
+        {header}
         <section className="aq-section" aria-label="信号台账状态">
           <SectionHeader number="01 · 状态" title="台账尚未可用" description={data.reason || "未记录原因"} />
           {data.notes?.length ? (
@@ -84,8 +93,18 @@ export function SignalsPage() {
               {data.notes.map((note) => <li key={note}>{note}</li>)}
             </ul>
           ) : null}
+          <p className="aq-note aq-tone-warn">
+            新鲜度、命中率、超额与明细都依赖这份台账；台账不可用时一律不展示。
+            下面的 0 与「无记录」都不代表实际为空。
+          </p>
         </section>
-      ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="aq-page aq-module-page">
+      {header}
 
       <section className="aq-section" aria-label="信号新鲜度">
         <SectionHeader
