@@ -631,6 +631,13 @@
   `realized_pnl` 只累加有据成交，另出 `realized_pnl_unknown_count`；
   前端 `normalizeClosed` 改用 `asNullableNumber`（`asNumber` 会把 null 折回 0，白改）。
 
+- **信号页台账读不到时仍断言「无记录」（M28，已修）**：`performance_bridge._unavailable()`
+  为了让字段同名，仍填 `strategies:[]` / `recent_picks:[]` / `status_counts:{}` /
+  `cold_start.independent_signal_days:0`。`SignalsPage` 原来只加一段「台账尚未可用」
+  说明就继续渲染，同屏出现「0 天」「无记录」「还没有可展示的已了结信号」，
+  把取数失败说成确实为空（与 #716 催化报告同构）。现在 `!data.available` **早退**，
+  只留诚实缺失态；源码契约 2 条锁住早退位置，反向验证转红归位。
+  ⚠️ 今晚预置制品不变（仍出自 `668532a2`），本修复在下一轮发布才上线。
 - 🔴 **预构建前端制品与 `--ref` 未绑定（issue #710，已修）**：`--frontend-dist-source`
   只校验「上传的 `index.html` 与操作者给的 sha256 一致」，**证明不了它属于哪个 commit**
   —— 拿 A 版本构建的 dist 配 B 版本的 `--ref` 发布，哈希校验全过，线上却是另一套前端。
