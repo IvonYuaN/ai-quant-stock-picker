@@ -170,3 +170,35 @@ def test_bt_task_routes_variant_refresh_to_runner_dispatch() -> None:
     assert "dispatch_variant_refresh.sh" in block
     assert "run_synced_task_with_result" not in block
     assert "变体刷新属于离线计算" in block
+
+
+def test_dispatch_failure_explains_itself_instead_of_bare_exit_code() -> None:
+    """🔴 失败时**必须**说出原因，不能只留一个退出码。
+
+    2026-12-08 事故：变体刷新连续 5 个交易日（12-01~12-07）exit=1，而宝塔 wrapper
+    日志里只有一行「任务执行失败，退出码: 1」—— 运维无法区分：
+    远端没跑 / 跑了但产物没生成 / 产物生成了但拉不回来 / 解释器不可用。
+    实际原因是「运行时 Python 路径不存在」，而这个错误被 `timeout ... ssh`
+    的管道吞掉了。
+
+    这里锁两件事：
+    1. 远端失败时打印「远端退出码」+「产物拉回状态」；
+    2. 首页快照刷新失败（解释器不可用）时也打印一行，不再静默。
+    """
+    text = DISPATCH.read_text(encoding="utf-8")
+
+    assert "变体刷新失败：远端退出码" in text, "远端失败时必须打印退出码与上下文"
+    assert "产物拉回状态" in text, "要能区分「远端失败」与「产物拉不回来」"
+    assert "首页快照未刷新" in text, "解释器不可用时不能静默"
+    # 解释器检查要把 project_root 传进去，否则报错里没有完整候选路径
+    assert 'aqsp_require_runtime_python "$PYTHON_BIN" "$PROJECT_ROOT"' in text
+
+
+def test_dispatch_never_swallows_snapshot_failure_silently() -> None:
+    """`|| true` 可以保留（快照不是主产物），但**失败原因必须另有一行**。"""
+    text = DISPATCH.read_text(encoding="utf-8")
+    # 允许 write_home_snapshot 那一行仍然 || true
+    assert "write_home_snapshot.py\" --task-id variant-refresh >/dev/null 2>&1 || true" in text
+    # 但必须有一个 else 分支说话
+    block = text.split("aqsp_require_runtime_python", 1)[1]
+    assert "else" in block, "缺少 else 分支 ⇒ 解释器不可用时完全静默"

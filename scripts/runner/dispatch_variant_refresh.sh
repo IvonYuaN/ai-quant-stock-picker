@@ -136,12 +136,31 @@ if [ -f "$LOCAL_VARIANT_ROOT/variant_refresh_status.json" ] && [ -x "$PROJECT_RO
   # shellcheck disable=SC1090
   source "$PROJECT_ROOT/scripts/runtime_python.sh"
   PYTHON_BIN="$(aqsp_runtime_python "$PROJECT_ROOT")"
-  if aqsp_require_runtime_python "$PYTHON_BIN"; then
+  if aqsp_require_runtime_python "$PYTHON_BIN" "$PROJECT_ROOT"; then
     AQSP_RUN_TASK_ID=variant-refresh "$PYTHON_BIN" "$PROJECT_ROOT/scripts/write_home_snapshot.py" --task-id variant-refresh >/dev/null 2>&1 || true
+  else
+    # 🔴 2026-12-08：这里原来什么都不说 —— `aqsp_require_runtime_python` 的报错走 stderr，
+    # 但本脚本由 cron 直接调用，整段 stderr 会被吞进宝塔 wrapper 的日志里，
+    # 而 `exit "$TRANSFER_RC"` 又只留一个「退出码 1」。结果变体刷新连续 5 个交易日
+    # 失败（12-01~12-07），运维只看到「exit=1」，无法判断是投递失败、产物缺失
+    # 还是解释器不可用（#693 的同一形态：**跑了但失败，原因不可见**）。
+    # 首页快照刷新失败**不改退出码**（它不是主产物），但必须说出来。
+    echo "警告：首页快照未刷新 —— 运行时 Python 不可用: $PYTHON_BIN" >&2
   fi
 fi
 
 if [ "$REMOTE_RC" -ne 0 ]; then
+  # 🔴 远端任务失败时，本脚本此前只 `exit "$REMOTE_RC"`，**不带任何原因**。
+  # 远端 stderr 被 `timeout ... ssh` 的管道吞掉，cron 日志里只剩「退出码 1」。
+  # 现在把远端退出码与「产物是否拉回」一起说清楚 —— 排查时第一步要能区分
+  # 「远端没跑」和「跑了但产物没生成」。
+  echo "变体刷新失败：远端退出码 ${REMOTE_RC}（产物拉回状态 TRANSFER_RC=${TRANSFER_RC}）" >&2
+  if [ "$TRANSFER_RC" -ne 0 ]; then
+    echo "  且部分产物未能拉回，本地状态文件可能仍是上一轮的值 —— 首页可能显示过期的 completed。" >&2
+  fi
   exit "$REMOTE_RC"
+fi
+if [ "$TRANSFER_RC" -ne 0 ]; then
+  echo "变体刷新：远端成功但产物拉回失败（TRANSFER_RC=${TRANSFER_RC}）—— 本地状态未更新。" >&2
 fi
 exit "$TRANSFER_RC"
