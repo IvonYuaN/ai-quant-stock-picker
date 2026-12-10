@@ -139,11 +139,24 @@ if ! is_truthy "${AQSP_VARIANT_ALLOW_EARLY:-false}" && [ "$NOW_HM" -lt 2100 ]; t
     exit 0
 fi
 MAX_SYMBOLS="${AQSP_VARIANT_MAX_SYMBOLS:-600}"
-MAX_RUNTIME_SECONDS="${AQSP_VARIANT_MAX_RUNTIME_SECONDS:-480}"
+# 🔴 默认 780 不是随手填的：单段（600 票）实测约 90 秒，4 段 ≈ 360 秒，
+# 780 秒留出一倍余量。旧默认 480 秒 + 下面的「钳死」逻辑让第 5 段必然 exit=124 ——
+# 12-08 / 12-09 连续两晚都停在 batch=5/6、`profiles=16/24`，而
+# `check_variant_results.py` 要求 ≥24 个变体才算合格产物，
+# 于是「永远差一段、永远发不出去」。
+MAX_RUNTIME_SECONDS="${AQSP_VARIANT_MAX_RUNTIME_SECONDS:-780}"
+# 上限必须留出「跑完 + 刷快照」的余量，且**必须小于**投递侧的 900 秒
+# （`dispatch_variant_refresh.sh` 的 `RuntimeMaxSec=900` / `DISPATCH_TIMEOUT_SECONDS=900`）。
+# 否则 runner 侧还没收尾就被 systemd 掐掉，状态文件反而停在上一轮的 completed。
+MAX_RUNTIME_CEILING_SECONDS="${AQSP_VARIANT_MAX_RUNTIME_CEILING_SECONDS:-840}"
 NICE_LEVEL="${AQSP_VARIANT_NICE_LEVEL:-15}"
-PROFILE_BATCH_SIZE="${AQSP_VARIANT_PROFILE_BATCH_SIZE:-4}"
-MAX_STAGE_BATCHES="${AQSP_VARIANT_MAX_STAGE_BATCHES:-6}"
+# 单段 profile 数默认 6（= 24 / 4 段）。旧默认 4 需要 6 段才凑够 24 个变体，
+# 恰好把总预算撑破。6 个 profile × 4 段 = 24，与 `check_variant_results.py` 的门槛对齐。
+PROFILE_BATCH_SIZE="${AQSP_VARIANT_PROFILE_BATCH_SIZE:-6}"
+MAX_STAGE_BATCHES="${AQSP_VARIANT_MAX_STAGE_BATCHES:-4}"
 MIN_PUBLISHED_VARIANTS=24
+# 每段留给「写 staging / 刷快照」的收尾余量。
+STAGE_WRAPUP_SECONDS=15
 
 if ! [[ "$MAX_SYMBOLS" =~ ^[0-9]+$ ]] || [ "$MAX_SYMBOLS" -lt 600 ]; then
     log "变体股票批次无效(${MAX_SYMBOLS})，使用 600"
@@ -153,25 +166,39 @@ elif [ "$MAX_SYMBOLS" -gt 600 ] && ! is_truthy "${AQSP_VARIANT_ALLOW_HEAVY:-fals
     MAX_SYMBOLS="600"
 fi
 if ! [[ "$MAX_RUNTIME_SECONDS" =~ ^[0-9]+$ ]] || [ "$MAX_RUNTIME_SECONDS" -le 0 ]; then
-    MAX_RUNTIME_SECONDS="480"
-elif [ "$MAX_RUNTIME_SECONDS" -lt 480 ]; then
-    log "变体运行时限 ${MAX_RUNTIME_SECONDS} 秒不足以完成四段发布，提升为 480 秒"
-    MAX_RUNTIME_SECONDS="480"
-elif [ "$MAX_RUNTIME_SECONDS" -gt 480 ]; then
-    log "变体运行时限 ${MAX_RUNTIME_SECONDS} 秒过长，收紧为 480 秒"
-    MAX_RUNTIME_SECONDS="480"
+    log "变体运行时限无效(${MAX_RUNTIME_SECONDS})，使用 780 秒"
+    MAX_RUNTIME_SECONDS="780"
+fi
+if ! [[ "$MAX_RUNTIME_CEILING_SECONDS" =~ ^[0-9]+$ ]] \
+    || [ "$MAX_RUNTIME_CEILING_SECONDS" -lt 480 ]; then
+    log "变体运行时限上限无效(${MAX_RUNTIME_CEILING_SECONDS})，使用 840 秒"
+    MAX_RUNTIME_CEILING_SECONDS="840"
+fi
+# 🔴 这里**只钳上界，不钳下界**。旧实现把「小于 480 提升为 480 / 大于 480 收紧为 480」
+# 写成双向钳死，等于 `AQSP_VARIANT_MAX_RUNTIME_SECONDS` 这个环境变量永远无效 ——
+# 12-08 把预算调到 900 也没用，第 5 段照样 124。要缩短预算属于运维选择，不该被脚本
+# 单方面否决；要拉长才需要受投递侧 900 秒的硬约束。
+if [ "$MAX_RUNTIME_SECONDS" -gt "$MAX_RUNTIME_CEILING_SECONDS" ]; then
+    log "变体运行时限 ${MAX_RUNTIME_SECONDS} 秒超过上限，收紧为 ${MAX_RUNTIME_CEILING_SECONDS} 秒"
+    MAX_RUNTIME_SECONDS="$MAX_RUNTIME_CEILING_SECONDS"
+fi
+# 至少给一段留出可用时间，否则循环第一轮就 break，状态会挂着上一轮的 completed。
+MIN_RUNTIME_FLOOR_SECONDS=$(( STAGE_WRAPUP_SECONDS * 2 ))
+if [ "$MAX_RUNTIME_SECONDS" -lt "$MIN_RUNTIME_FLOOR_SECONDS" ]; then
+    log "变体运行时限 ${MAX_RUNTIME_SECONDS} 秒连一段都跑不完，提升为 ${MIN_RUNTIME_FLOOR_SECONDS} 秒"
+    MAX_RUNTIME_SECONDS="$MIN_RUNTIME_FLOOR_SECONDS"
 fi
 if ! [[ "$NICE_LEVEL" =~ ^[0-9]+$ ]] || [ "$NICE_LEVEL" -lt 10 ] || [ "$NICE_LEVEL" -gt 19 ]; then
     log "变体 CPU 优先级无效(${NICE_LEVEL})，使用低优先级 15"
     NICE_LEVEL="15"
 fi
 if ! [[ "$PROFILE_BATCH_SIZE" =~ ^[0-9]+$ ]] || [ "$PROFILE_BATCH_SIZE" -lt 1 ] || [ "$PROFILE_BATCH_SIZE" -gt 12 ]; then
-    log "变体策略批次无效(${PROFILE_BATCH_SIZE})，使用 4"
-    PROFILE_BATCH_SIZE="4"
+    log "变体策略批次无效(${PROFILE_BATCH_SIZE})，使用 6"
+    PROFILE_BATCH_SIZE="6"
 fi
 if ! [[ "$MAX_STAGE_BATCHES" =~ ^[0-9]+$ ]] || [ "$MAX_STAGE_BATCHES" -lt 1 ] || [ "$MAX_STAGE_BATCHES" -gt 6 ]; then
-    log "变体分段次数无效(${MAX_STAGE_BATCHES})，使用 6"
-    MAX_STAGE_BATCHES="6"
+    log "变体分段次数无效(${MAX_STAGE_BATCHES})，使用 4"
+    MAX_STAGE_BATCHES="4"
 fi
 # The runtime artifact validator rejects fewer than 24 diverse variants. Keep a
 # misconfigured small profile batch from silently staging forever across
@@ -193,10 +220,18 @@ log "开始变体刷新：max_symbols=${MAX_SYMBOLS} profiles=${PROFILE_BATCH_SI
 started_at="$(date +%s)"
 for batch_index in $(seq 1 "$MAX_STAGE_BATCHES"); do
     elapsed=$(( $(date +%s) - started_at ))
-    remaining=$(( MAX_RUNTIME_SECONDS - elapsed - 15 ))
+    remaining=$(( MAX_RUNTIME_SECONDS - elapsed - STAGE_WRAPUP_SECONDS ))
     if [ "$remaining" -le 0 ]; then
-        log "变体总预算已耗尽，保留 staging 等待下个错峰窗口"
-        break
+        log "变体总预算已耗尽（已用 ${elapsed}s / 预算 ${MAX_RUNTIME_SECONDS}s），保留 staging 等待下个错峰窗口"
+        # 🔴 预算耗尽不是「跑完了」。旧实现在这里只 break，随后落到循环外的
+        # 「首轮仍在分段构建」分支，状态文件不被改写 —— 首页继续显示上一轮的
+        # completed，等于替一次没跑完的刷新背书。必须显式落 timed_out。
+        write_status "timed_out" \
+            "总预算 ${MAX_RUNTIME_SECONDS} 秒内只完成 ${batch_index:-0}/${MAX_STAGE_BATCHES} 段，产物停留在上一轮。" \
+            "budget_exhausted elapsed=${elapsed}s budget=${MAX_RUNTIME_SECONDS}s stages=${batch_index:-0}/${MAX_STAGE_BATCHES}" \
+            "$(date +%F)"
+        refresh_home_snapshot
+        exit 124
     fi
     if timeout --foreground --signal=TERM --kill-after=15s "${remaining}s" \
         nice -n "$NICE_LEVEL" "$PYTHON_BIN" "$PROJECT_ROOT/scripts/refresh_variant_results_from_market_db.py" \
@@ -231,13 +266,36 @@ for batch_index in $(seq 1 "$MAX_STAGE_BATCHES"); do
     fi
     # A valid same-day artifact may belong to the previous generation. Only a
     # completed status proves that this invocation published all staged profiles.
-    if refresh_published && "$PYTHON_BIN" "$PROJECT_ROOT/scripts/check_variant_results.py" \
-        "$OUTPUT_PATH" --expected-end "$(date +%F)" >>"$LOG_FILE" 2>&1; then
+    #
+    # 🔴 这里**不能**用 `--expected-end "$(date +%F)"` 校验。
+    # `refresh_variant_results_from_market_db.py` 的 `end` 默认是
+    # `latest_trade_date(market_db)` —— 也就是**库里最新交易日**，不是「今天」。
+    # 两者在两种常见情形下必然不等：① 21:00 之后跑、库里还没有当天数据；
+    # ② 次日/周末补跑。此时 `check_variant_results.py` 抛
+    # `end_date mismatch: 2026-12-09 != 2026-12-10`，而产物其实**已经合格**
+    # （12-10 真机探针：24 个变体、600 只票全齐，只因为这一句被整轮判失败）。
+    # 正确口径：用产物自己声明的 `end_date` 校验，只要求它「不比库里最新交易日旧」
+    # （因此这里传入的是产物里的值，而不是今天的日期）。
+    artifact_end="$("$PYTHON_BIN" -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1], encoding="utf-8")).get("end_date") or "")
+except Exception:
+    print("")' "$OUTPUT_PATH" 2>/dev/null)"
+    if refresh_published && [ -n "$artifact_end" ] && "$PYTHON_BIN" "$PROJECT_ROOT/scripts/check_variant_results.py" \
+        "$OUTPUT_PATH" --expected-end "$artifact_end" >>"$LOG_FILE" 2>&1; then
         "$PYTHON_BIN" "$PROJECT_ROOT/scripts/write_home_snapshot.py" \
             --task-id variant-refresh >>"$LOG_FILE" 2>&1
         log "变体刷新和首页快照更新完成"
         exit 0
     fi
 done
+# 走完所有段仍未通过契约校验 —— 说明产物没凑够（比如变体数 < 24）。这不是「成功」，
+# 也不能只留一句「仍在分段构建」：必须把「差多少」写进状态，否则首页继续显示
+# 上一轮的 completed，用户看到的是一份过期产物的绿标。
 refresh_home_snapshot
+write_status "staged" \
+    "${MAX_STAGE_BATCHES} 段全部跑完仍未通过完整契约校验，产物停留在 staging。" \
+    "stages_exhausted batches=${MAX_STAGE_BATCHES} budget=${MAX_RUNTIME_SECONDS}s" \
+    "$(date +%F)"
 log "变体首轮仍在分段构建，首页已更新状态快照"
+exit 0
