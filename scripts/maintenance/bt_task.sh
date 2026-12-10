@@ -690,6 +690,22 @@ case "$ACTION" in
         run_best_effort_cmd "alert_push_channel.py" \
             "${PYTHON_BIN:-python3}" \
             "${PROJECT_ROOT}/scripts/monitor/alert_push_channel.py"
+        # 🔴 再检查「排期了但每天在失败」的任务（#740）。
+        #
+        # 与上面的 alert_push_channel.py 是**两类不同的故障**：
+        #   · alert_push_channel：推送通道坏了（有台账，看连续失败天数）；
+        #   · check_cron_failures：别的定时任务在空转（看日志最后一轮有没有报错）。
+        # 2026-12-01 起 6 条 exclusion cron 每天 `can't open file`，连续 5 个交易日
+        # 无人发现 —— `crontab -l` 完全正常，报错只躺在 runner 的日志里。
+        #
+        # 先拉日志尾部（best-effort：连不上 runner 时 exit 1，保留本地旧副本），
+        # 再判定。`--allow-missing` 是因为某些任务可能尚未首次产出日志，
+        # 「还没有日志」和「日志里有失败」是两回事。
+        run_best_effort_script "${PROJECT_ROOT}/scripts/data/fetch_cron_logs.sh"
+        run_best_effort_cmd "check_cron_failures.py" \
+            "${PYTHON_BIN:-python3}" \
+            "${PROJECT_ROOT}/scripts/monitor/check_cron_failures.py" \
+            --allow-missing --quiet-ok
         ;;    help|-h|--help)
         usage
         ;;
