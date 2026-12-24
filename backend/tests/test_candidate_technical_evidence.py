@@ -63,7 +63,7 @@ def test_candidate_technical_accepts_exact_typed_facts_when_frozen_scope_is_expl
     '冻结研究量比1.42元', '冻结研究量比1.42%', '冻结研究量比1.42倍元',
     '冻结研究5日动能3.5元', '冻结研究20日动能3.5%', '冻结研究RSI14为55.8',
     '冻结研究MA10偏离2.1%', '冻结研究量比9.8倍', '冻结研究量比1.43倍',
-    '量比1.42倍', '当前冻结研究量比1.42倍', '最新量比1.42倍',
+    '当前冻结研究量比1.42倍', '最新量比1.42倍',
     '冻结研究5日动能高于3.5%', '冻结研究放量1.42倍', '现价1.42元',
     '冻结研究量比1.42倍已经是当前量比。',
     '冻结研究volume_ratio 9.8元，仅供研究。',
@@ -74,6 +74,22 @@ def test_candidate_technical_rejects_wrong_unit_period_value_or_current_claim_wh
     row['summary'] = text
     with pytest.raises(ValueError):
         discussion.parse(json.dumps(row), discussion.CandidateOpinion, value, set())
+
+
+@pytest.mark.parametrize('text', [
+    '量比1.42倍',
+    '5日动能3.50%',
+    '量比1.42倍，说明当日量能。',
+])
+def test_candidate_technical_accepts_sourced_value_without_explicit_frozen_marker(value, text):
+    """#490: a sourced technical value is consumed by value match alone.
+
+    The explicit frozen marker is no longer required; current/realtime
+    relabeling is still rejected by the separate guard.
+    """
+    row = opinion()
+    row['summary'] = text
+    assert discussion.parse(json.dumps(row), discussion.CandidateOpinion, value, set())['summary']
 
 @pytest.mark.parametrize('text', ['冻结研究量比1.42倍后复核', '量比高于1.42倍再看',
                                   '冻结研究RSI12为55.8则进入观察', '突破3.5元后复核',
