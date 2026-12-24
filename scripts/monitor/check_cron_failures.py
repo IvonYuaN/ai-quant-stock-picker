@@ -131,13 +131,15 @@ def _default_jobs() -> list[CronJob]:
         # 本地副本存在就用它 —— 它才是「prod 能看到的最新状态」。
         # 同时绑定 `fetch_cron_logs.sh` 写的逐日志回流状态：回流中断/停跑时
         # 判 unknown，不让上次成功拉到的旧副本掩盖真实故障。
-        # exclusion 系 6 条的真实收尾行（`累积: ... t=` / `[ok]`）已实测，
-        # 声明成功标记让「输出格式变了」的失明也能进入 unknown 告警。
+        # 仅对仓库内能核实的收尾行声明成功标记（`exclusion_paper_sleeve.py`
+        # 与 `exclusion_paper_sleeve_h10.py` 均打印 `累积: ... t=`），
+        # 让输出格式变更的失明进入 unknown 告警；其余 4 条日志的收尾格式
+        # 无仓库证据，不盲猜，避免误报（仍由 fetch_state 与 stale 保护）。
         jobs.append(CronJob(
             label=label,
             log_path=local if local.exists() else remote,
             max_age_hours=age,
-            expect_success_marker=label.startswith("exclusion_"),
+            expect_success_marker=label in {"exclusion_sleeve", "exclusion_h10"},
             fetch_state_path=(state_dir / (remote.name + ".json"))
             if local.exists() else None,
         ))
