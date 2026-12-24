@@ -10,34 +10,15 @@
 
 ## 项目定位
 
-- 主运行环境：本地 Mac / 本地服务器
+- 开发环境：本地 Mac，在线服务与数据计算分别部署
 - 主数据位置：本地私有数据目录、外部数据源、运行时缓存
 - 正式看板：AQSP React + FastAPI；前端监听 `127.0.0.1:5899`，API 监听 `127.0.0.1:8900`
 - GitHub 作用：备份代码、保存文档、可选跑 Actions
 - 不上传：本地大数据、账本、缓存、私钥、token、运行日志
 
-## 当前主链状态
+## 当前运行方式
 
-截至 2026-06-03，主链已经跑通：
-
-- 数据源：`eastmoney` 用于最新短线数据；`sqlite_db` / TDX / Baostock / Tushare 用于历史、PIT 和校验补充。
-- 策略：RPS、放量突破、均线回踩、碗口反弹、低波趋势、早盘打板、尾盘溢价、多因子轮动等模块已接入。
-- 风控：数据新鲜度、T+1、不可成交、板块集中度、候选相关性、账户熔断、排雷过滤、动态止损。
-- 主链裁决：Portfolio Manager 汇总候选、降级高相关/高集中暴露标的，输出可执行主链和候选观察池。
-- 多 Agent：支持中文角色注册表、角色级 provider/model 配置；LLM 只做摘要增强，不直接改写打分。
-- 通知：Server 酱、Webhook、Telegram、企业微信、飞书等通道；收盘汇总默认走 `summary`，避免重复轰炸。
-- 服务器：`server_sync_and_run.sh` 自动拉代码并跑批；`install_server_cron.sh` 安装盘中、收盘、监控 cron。
-- 监控：`server_monitor.sh` 和 `aqsp doctor` 可检查运行文件、数据源登录、Tushare、GLM/Agnes、通知通道。
-- CI：测试分为 `live`（需联网）与默认 `not live` 两组；默认 `pytest -m 'not live'` 排除联网用例，避免 CI/本地全量跑时卡死在 live 用例上；完整联网套件用 `pytest -m live` 单独运行。GitHub Actions 已做路径过滤和重复运行降噪。
-
-## GitHub 仓库说明
-
-推荐 GitHub About / Description：
-
-- 仓库名：`ai-quant-local-workbench`
-- 简介：`Local-first A-share quant screening workbench: data-source routing, explainable signals, PM main-chain review, paper ledger, dashboard, ServerChan notifications, and server cron automation.`
-
-如果沿用当前仓库名 `ai-quant-stock-picker`，也可以直接使用上面的简介。重点是让后来接手的模型先知道：这是“本地优先的候选池 + 复盘 + 通知系统”，不是自动交易系统。
+[项目现状](docs/CURRENT_STATE.md)列出两台机器的运行版本、待验收项和数据单位。在线服务机同时运行 React 和 FastAPI。数据机负责日线更新与研究计算，结果回流在线服务。部署前核对两端实际发布链接和各自的回滚版本。
 
 ## 快速使用
 
@@ -125,44 +106,9 @@ python -m aqsp.cli pit --kind disclosure_dates --symbols 600519,300750 --start 2
 - `tests/README.md`: 测试分层说明，方便定位该跑哪一组回归
 - `scripts/README.md`: 脚本边界说明，避免把临时采集工具误接入主链路
 
-## GitHub 备份与可选定时通知
+## 调度与私有数据
 
-1. 新建 GitHub 仓库并上传本项目代码。
-2. 在 `Settings -> Secrets and variables -> Actions -> Variables` 配置：
-   - `AQSP_SYMBOLS`: 股票池，如 `600519,300750,000001`
-   - `AQSP_MODE`: `open` 或 `close`
-   - `AQSP_LIMIT`: 推送前 N 只
-   - `AQSP_MAX_DATA_LAG_DAYS`: 最大数据滞后天数，默认 3
-3. 在 `Settings -> Secrets and variables -> Actions -> Secrets` 至少配置一个通知渠道：
-   - Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
-   - 企业微信: `WECHAT_WEBHOOK_URL`
-   - 飞书: `FEISHU_WEBHOOK_URL`
-   - 通用 Webhook: `GENERIC_WEBHOOK_URL`
-4. Workflow 默认北京时间工作日 09:10 和 14:45 运行，也支持手动运行。
-
-如果你主要在本地跑，这一节可以完全不启用；GitHub 只保留仓库备份也没问题。
-
-数据新鲜度由 `aqsp.freshness.assert_fresh_data` 强制检查。超过允许滞后时任务直接失败，不发送陈旧选股。
-若已配置 `TUSHARE_TOKEN`，运行时会优先用 Tushare 交易日历按真实交易日判断滞后和 T+1，长假期间不会把正常停市误判成数据过期。
-
-## 私有前端和数据库
-
-推荐把代码放 GitHub 备份，把每日结果留在你自己的机器或服务器:
-
-- GitHub Actions 定时跑 `aqsp run`。
-- `bash scripts/start_vibe_research.sh` 启动当前 AQSP React + FastAPI 看板；`aqsp dashboard-static` / `scripts/render_dashboard.py` 仅生成离线归档 `dist/dashboard/archive.html`，不作为公网根入口。
-- `scripts/export_dashboard_db.py` 生成 `dist/dashboard/aqsp.db`。
-- `scripts/deploy_dashboard.sh` 通过 SSH/rsync 发布到服务器。
-
-开启方式见 `docs/server-dashboard-deployment.md`。敏感信息只放 GitHub Actions Secrets,不要放仓库文件:
-
-- `AQSP_DEPLOY_HOST`
-- `AQSP_DEPLOY_PORT`
-- `AQSP_DEPLOY_USER`
-- `AQSP_DEPLOY_PATH`
-- `AQSP_DEPLOY_SSH_KEY`
-
-是否部署由 GitHub Variable `AQSP_DEPLOY_DASHBOARD=true` 控制。默认不发布前端,也不上传 ledger/report/cache。
+生产调度见[运行边界](docs/agent-operating-boundaries.md)。GitHub 的 `scheduled-screen.yml` 由手动触发。行情库、持仓、账本、报告和密钥留在私有环境。日常检查只读状态，避免重复跑批或发送通知。
 
 ## 每日验证与自优化
 
@@ -191,25 +137,6 @@ GitHub Actions 当前不上传 `data/predictions.jsonl`。如果需要跨运行�
 
 本项目只做研究和自动化筛选，不构成交易指令或投资建议。A 股数据接口可能变化，实盘前必须做滚动回测、样本外验证、交易成本和滑点评估，并通过 `python3 scripts/check_before_live.py` 的失败关闭检查。
 
-## 给接手模型的入口
+## 开发交接
 
-如果你是另一个模型或新的编码 agent，不要从聊天记录猜项目状态，先读：
-
-1. `docs/architecture.md`：项目宪法、边界和模块契约。
-2. `AGENTS.md`：编码硬约束、测试要求和红线。
-3. `docs/CURRENT_STATE.md`：项目现状的单一事实来源（拓扑 / 数据面 / 前端 IA / 进行中）。2026-06-03 的接手快照已归档到 `docs/archive/process/model-handoff.md`，仅供追溯。
-4. `docs/simple-server-mode.md`：云服务器自动更新、cron、doctor、monitor、LLM/通知配置。
-5. `tests/README.md`：测试分层和回归入口。
-
-接手前必须先跑：
-
-```bash
-ruff check .
-python3 -m pytest -q
-```
-
-服务器验证命令：
-
-```bash
-cd /opt/aqsp && /bin/bash scripts/bt_task.sh status && /bin/bash scripts/bt_task.sh daily; code=$?; echo "PIPELINE_EXIT_CODE=$code"
-```
+依次阅读[架构](docs/architecture.md)、[编码约束](AGENTS.md)、[运行边界](docs/agent-operating-boundaries.md)和对应模块规格。按[项目现状](docs/CURRENT_STATE.md)核对待办，测试入口见[测试说明](tests/README.md)。
