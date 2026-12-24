@@ -92,4 +92,4 @@ GET /api/quote?codes=600519
 
 ## 相关文档
 
-`docs/AQSP_PROJECT_GUIDE.md`（模块地图与 API 清单）、`docs/architecture.md`（宪法）。
+模块与运行方式见 `docs/architecture.md` 和 `docs/two-node-handoff.md`。

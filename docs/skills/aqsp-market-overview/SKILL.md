@@ -88,4 +88,4 @@ series = build_vendor_series(pairs, board_name="AI应用", freq="week")
 
 ## 相关文档
 
-`docs/AQSP_PROJECT_GUIDE.md`（模块地图）、`docs/architecture.md`（宪法）。
+模块与运行方式见 `docs/architecture.md` 和 `docs/two-node-handoff.md`。

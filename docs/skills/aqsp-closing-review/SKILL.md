@@ -64,4 +64,4 @@ aqsp briefing --output reports/briefing.md   # 次日早报
 
 ## 相关文档
 
-`docs/daily-operation.md`（日常操作）、`docs/AQSP_PROJECT_GUIDE.md` §5（主链数据流）。
+模块与运行方式见 `docs/architecture.md` 和 `docs/two-node-handoff.md`。
