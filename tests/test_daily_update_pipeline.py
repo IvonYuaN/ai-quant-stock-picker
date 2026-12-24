@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 from datetime import date, datetime
@@ -432,3 +433,79 @@ def test_channels_are_invoked_with_timeout_wall(tmp_path, monkeypatch):
     (bs_dir / "backfill_mid_gaps_bs.py").write_text("print('ok')", encoding="utf-8")
     pipeline._bs_gap_fill("db.sqlite", ["2026-12-08"], "2026-12-04", bs_dir)
     assert seen[-1] == pipeline.BS_TIMEOUT_SECONDS
+
+
+# ---------------------------------------------------------------------------
+# C 线：日更成功印章（#402 契约）—— 本脚本也是生产日更主链，必须写
+# ---------------------------------------------------------------------------
+
+
+def _stamp_path(db: Path) -> Path:
+    return db.with_name(db.name + ".update_stamp.json")
+
+
+def _old_stamp(db: Path, db_max: str) -> None:
+    _stamp_path(db).write_text(
+        json.dumps({
+            "finished_at": "2026-12-01T16:00:00+08:00",
+            "target_day": db_max,
+            "db_max_trade_date": db_max,
+            "updated_rows": 5153,
+            "processed": "5400/5400",
+        }) + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_pipeline_writes_success_stamp_when_coverage_ok(tmp_path):
+    """🔴 覆盖率达标就必须写印章：否则 freshness 会把成功日更说成推库换来的。"""
+    from scripts.data.daily_update_pipeline import main
+
+    db = tmp_path / "astocks_raw.db"
+    _make_db(db, ["20261204"])
+    _old_stamp(db, "2026-12-01")
+
+    code = main([str(db), "--dates", "2026-12-04", "--skip-tx",
+                 "--scripts-dir", str(tmp_path), "--min-rows", "2"])
+    assert code == 0
+
+    payload = json.loads(_stamp_path(db).read_text(encoding="utf-8"))
+    assert payload["db_max_trade_date"] == "2026-12-04"
+    assert payload["source"] == "daily_update_pipeline"
+    assert payload["target_day"] == "2026-12-04"
+
+
+def test_pipeline_keeps_old_stamp_when_coverage_short(tmp_path):
+    """失败时不写印章：旧印章必须原样保留（消费者看到「最近一次真的成功」）。"""
+    from scripts.data.daily_update_pipeline import main
+
+    db = tmp_path / "astocks_raw.db"
+    _make_db(db, ["20261204"])
+    _old_stamp(db, "2026-12-01")
+    before = _stamp_path(db).read_text(encoding="utf-8")
+
+    code = main([str(db), "--dates", "2026-12-04", "--skip-tx",
+                 "--scripts-dir", str(tmp_path), "--min-rows", "4500"])
+    assert code == 1
+    assert _stamp_path(db).read_text(encoding="utf-8") == before
+
+
+def test_pipeline_success_clears_false_push_provenance(tmp_path):
+    """🔴 端到端：pipeline 补数成功后，freshness 不得再说「数据来自推库」。"""
+    from scripts.data import check_data_freshness
+    from scripts.data.daily_update_pipeline import main
+
+    db = tmp_path / "astocks_raw.db"
+    _make_db(db, ["20261204"])
+    _old_stamp(db, "2026-12-01")
+
+    before = check_data_freshness._provenance_note(db, date(2026, 12, 4))
+    assert "data_source=push" in before, "前置条件：旧印章确实会被判成推库"
+
+    code = main([str(db), "--dates", "2026-12-04", "--skip-tx",
+                 "--scripts-dir", str(tmp_path), "--min-rows", "2"])
+    assert code == 0
+
+    after = check_data_freshness._provenance_note(db, date(2026, 12, 4))
+    assert "data_source=push" not in after
+    assert "last_daily_update=NONE" not in after
