@@ -36,6 +36,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import subprocess
 import sys
@@ -50,6 +51,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from aqsp.core.time import now_shanghai, today_shanghai  # noqa: E402
+from aqsp.utils.jsonl_io import atomic_write_text  # noqa: E402
 
 # 覆盖率下限：全市场活跃票约 5150~5300。留 12% 余量吸收停牌/退市波动。
 MIN_COVERAGE_ROWS = 4500
@@ -115,6 +117,55 @@ def _count_rows(db: str, trade_date: str) -> int:
     finally:
         conn.close()
     return int(row[0]) if row else 0
+
+
+def _iso_day(raw: str | None) -> str | None:
+    """库里 `trade_date` 是 `YYYYMMDD`，印章契约用 ISO `YYYY-MM-DD`。"""
+    if not raw or len(raw) < 8 or not raw[:8].isdigit():
+        return None
+    return "%s-%s-%s" % (raw[:4], raw[4:6], raw[6:8])
+
+
+def _success_stamp_path(db: str) -> Path:
+    """「上次成功日更」印章路径（与 `update_sqlite_daily.py` 同约定）。"""
+    p = Path(db)
+    return p.with_name(p.name + ".update_stamp.json")
+
+
+def _write_success_stamp(db: str, *, target_day: str, db_max: str | None,
+                         updated_rows: int, days: int) -> bool:
+    """写「上次成功日更」印章（#402 契约）。
+
+    🔴 为什么本脚本也必须写：`check_data_freshness.py` 用它区分「数据来自日更」
+    与「数据来自推库换库」。12-04 事故之后生产日更多走本脚本，而本脚本原先
+    **不写**印章 ⇒ 库内 `MAX(trade_date)` 已更新、印章还停在旧日期 ⇒
+    freshness 点亮 `data_source=push(...)`，把成功的日更误报成推库换来的；
+    印章缺失时更会显示 `last_daily_update=NONE`（明明今天补过）。
+
+    只有**全部目标日覆盖率达标**才写；失败时旧印章原样保留 ⇒ 消费者看到的
+    始终是「最近一次真的成功的日更」。
+    """
+    payload = {
+        "finished_at": now_shanghai().isoformat(timespec="seconds"),
+        "target_day": target_day,
+        "db_max_trade_date": db_max,
+        "updated_rows": updated_rows,
+        # 本脚本不统计 symbol 数，如实写 n/a 而不是编一个数。
+        "processed": "n/a",
+        "source": "daily_update_pipeline",
+        "days": days,
+    }
+    try:
+        atomic_write_text(
+            _success_stamp_path(db),
+            json.dumps(payload, ensure_ascii=False) + "\n",
+        )
+    except OSError as exc:
+        print("[stamp] 写成功印章失败：%s" % exc, file=sys.stderr)
+        return False
+    print("[stamp] 已写成功印章：%s（db_max=%s）"
+          % (_success_stamp_path(db), db_max), flush=True)
+    return True
 
 
 def _run(cmd: list[str], timeout: int | None = None) -> tuple[int, str]:
@@ -308,6 +359,13 @@ def main(argv: list[str] | None = None) -> int:
     if bad:
         print(f"[fail] {len(bad)}/{len(results)} 个交易日覆盖率不足", file=sys.stderr)
         return 1
+    _write_success_stamp(
+        db,
+        target_day=results[-1].trade_date,
+        db_max=_iso_day(_db_max_date(db)),
+        updated_rows=sum(r.rows for r in results),
+        days=len(results),
+    )
     print("[done] 全部达标")
     return 0
 
