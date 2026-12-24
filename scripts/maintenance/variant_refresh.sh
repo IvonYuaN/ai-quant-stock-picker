@@ -230,15 +230,43 @@ VARIANT_TEMP_ROOT="$(mktemp -d "${TEMP_BASE}/aqsp-variant-db-XXXXXXXX")"
 export TMPDIR="$VARIANT_TEMP_ROOT"
 export AQSP_VARIANT_TEMP_ROOT="$VARIANT_TEMP_ROOT"
 VARIANT_CHILD_PID=""
+# 直接子进程（外层 timeout 包装）的收尾宽限：TERM 后多久还没死就 KILL。
+# 默认 5 秒 —— 真实 Python 分段收到 TERM 会走 sigterm_cleanup 立即退出，
+# 5 秒只留给「卡在不可中断状态 / 库吞信号」的极端情形。
+VARIANT_CHILD_STOP_GRACE_SECONDS="${AQSP_VARIANT_CHILD_STOP_GRACE_SECONDS:-5}"
+if ! [[ "$VARIANT_CHILD_STOP_GRACE_SECONDS" =~ ^[0-9]+$ ]] \
+    || [ "$VARIANT_CHILD_STOP_GRACE_SECONDS" -lt 1 ] \
+    || [ "$VARIANT_CHILD_STOP_GRACE_SECONDS" -gt 60 ]; then
+    log "变体子进程收尾宽限无效(${VARIANT_CHILD_STOP_GRACE_SECONDS})，使用 5 秒"
+    VARIANT_CHILD_STOP_GRACE_SECONDS="5"
+fi
+stop_variant_child() {
+    [ -n "${VARIANT_CHILD_PID:-}" ] || return 0
+    kill -TERM "$VARIANT_CHILD_PID" 2>/dev/null || true
+    # 🔴 #748 复核缺陷（2026-12-24 复现）：直接子进程是 GNU timeout 包装 ——
+    # 它收到 TERM 后**转发**给 Python 分段并继续等待其死亡。若分段忽略 TERM，
+    # 这里无上界的 `wait` 会让 EXIT trap 永远卡住：临时目录删不掉，父进程也
+    # 退不出，只能等外层（systemd RuntimeMaxSec / 外层 timeout --kill-after）
+    # 发 SIGKILL —— 而 SIGKILL 不执行 trap，目录真的残留（#741 同形态）。
+    # 用「宽限杀手」把 wait 钳死在宽限期内：到期直接 KILL 直接子进程。
+    # 正常退出的分段不受影响：wait 立即返回，杀手随即被回收，零额外延迟。
+    # 直接子进程被 KILL 后仍可能留下孙进程（孤儿分段）：生产上由 Python
+    # 自身的 runtime_budget 闹钟 SIGTERM 收尾；目录此时已 unlink，
+    # 孤儿只持有已失效的 fd（Linux unlink 语义），不会写回任何路径。
+    local killer
+    ( sleep "${VARIANT_CHILD_STOP_GRACE_SECONDS}s"
+      kill -KILL "$VARIANT_CHILD_PID" 2>/dev/null || true ) &
+    killer=$!
+    wait "$VARIANT_CHILD_PID" 2>/dev/null || true
+    kill "$killer" 2>/dev/null || true
+    wait "$killer" 2>/dev/null || true
+    VARIANT_CHILD_PID=""
+}
 cleanup_variant_temp_root() {
     local rc=$?
     trap - EXIT INT TERM HUP
     # 父进程被 TERM/HUP 时，先让子进程退出再删目录，避免删掉仍在写入的文件。
-    if [ -n "$VARIANT_CHILD_PID" ]; then
-        kill -TERM "$VARIANT_CHILD_PID" 2>/dev/null || true
-        wait "$VARIANT_CHILD_PID" 2>/dev/null || true
-        VARIANT_CHILD_PID=""
-    fi
+    stop_variant_child
     if [ -n "${VARIANT_TEMP_ROOT:-}" ] \
         && [[ "$VARIANT_TEMP_ROOT" == "${TEMP_BASE}/aqsp-variant-db-"* ]] \
         && [ ! -L "$VARIANT_TEMP_ROOT" ] && [ -d "$VARIANT_TEMP_ROOT" ]; then
