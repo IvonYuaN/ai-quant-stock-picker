@@ -254,5 +254,5 @@ ssh root@your-frontend-server 'sudo systemctl restart aqsp-vibe-research-preview
 ## 更多文档
 
 - 完整部署方案：[docs/dual-server-deployment.md](./dual-server-deployment.md)
-- 架构说明：[docs/architecture.md](./architecture.md)
-- 最简部署模式：[docs/simple-server-mode.md](./simple-server-mode.md)
+- 架构说明：[docs/architecture.md](../../architecture.md)
+- 最简部署模式：[docs/simple-server-mode.md](../../simple-server-mode.md)

@@ -8,11 +8,11 @@
 
 ## Active
 
-- `CURRENT_STATE.md`: **项目现状（单一事实来源）** —— 定位红线 / 拓扑 / 数据面 / LLM 能力 / 前端 IA / 进行中 / 过期登记
+- `CURRENT_STATE.md`: **项目现状（单一事实来源）** —— 定位红线 / 拓扑 / 数据面 / LLM 能力 / 前端 IA / 进行中 / 数据单位
 - `architecture.md`: 项目架构、边界、模块契约、PR 顺序
 - `CONSTITUTION.md`: 项目宪法（最高准则）
 - `agent-operating-boundaries.md`: 本地开发 / GitHub / 服务器 / 公网入口四层边界
-- `two-node-handoff.md`: 两机（本地 + 服务器/runner）交接
+- `two-node-handoff.md`: 双机交接的历史背景，当前职责以项目现状为准
 - `checklist_before_live.md`: 半实盘/人工参考前的实盘前清单
 - `daily-operation.md`: 日常操作说明
 - `email-setup.md`: 邮件通知配置
@@ -36,11 +36,3 @@
 - `archive/experiments/`（walk-forward 试验、数据源验证、参数诊断）
 - `archive/process/`（PR 拆分、审查记录、排障过程、历史任务清单、已被取代的接手/模块指南）
 - `archive/README.md`
-
-2026-09-22 归档：`model-handoff.md`（2026-06-03 接手快照，已被 `CURRENT_STATE.md` 取代）、`FETCHER_USAGE.md`（`MultiSourceFetcher` 非当前数据面）。
-
-这些归档文件保留追溯价值，但不再作为当前运行文档入口。
-
----
-
-_本次整理（2026-09-22）：新增 `CURRENT_STATE.md`；归档根目录 4 份历史任务清单与 `BEGINNER_DASHBOARD_INTEGRATION.md`；判定 Pending Review 文档去留并归档 `model-handoff.md` / `FETCHER_USAGE.md`；修复断链引用（详见 `CURRENT_STATE.md` §8）。_

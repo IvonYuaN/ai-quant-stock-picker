@@ -264,10 +264,10 @@ npm install
 
 ## 📚 更多文档
 
-- [项目 README](./README.md) - 完整项目说明
+- [项目 README](../../../README.md) - 完整项目说明
 - [后端 API 文档](http://127.0.0.1:8900/docs) - FastAPI 自动生成（启动后访问）
-- [前端开发文档](./frontend/README.md) - 前端架构和组件说明
-- [部署指南](./docs/deployment.md) - 生产环境部署
+- [前端开发文档](../../../frontend/README.md) - 前端架构和组件说明
+- [部署指南](../../server-dashboard-deployment.md) - 生产环境部署
 
 ---
 
