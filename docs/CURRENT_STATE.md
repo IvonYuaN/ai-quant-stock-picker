@@ -59,8 +59,7 @@
 
 ## 6. 前端 IA（`frontend/src/lib/ia.ts`）
 
-- 主区：**今日研究** / **市场环境** / **资讯雷达** / **策略实验室** / **结论归档** / **选股绩效**
-- 我的：**自选** / **持仓** / **笔记** / **研报**
+操作顺序和验收场景见[工作台](DASHBOARD_GUIDE.md)。
 
 ## 7. 当前进行中
 
@@ -105,5 +104,5 @@
 
 ## 9. 给后续 agent 的两条硬规则
 
-1. **吸收任何外部仓库前**，先读 `docs/research/repo_radar.md` + 对应 `*_absorption_*.md`，并核查 AQSP 是否**已实现**该能力（技能 `aqsp-external-repo-intake`）。
+1. **吸收任何外部仓库前**，先读 `docs/research/repo_radar.md` 的引入原则，并核查 AQSP 是否**已实现**该能力（技能 `aqsp-external-repo-intake`）。
 2. **别新建重复的阶段文档**；更新本文或对应 Active 文档。失效说明直接删除，过程查 Git 和 PR。仅保留仍需引用且无法从现行材料还原的研究证据。

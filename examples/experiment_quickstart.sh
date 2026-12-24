@@ -134,5 +134,4 @@ echo ""
 
 echo "==================================================================="
 echo "详细文档: docs/experiment_framework.md"
-echo "实现总结: docs/experiment_implementation_summary.md"
 echo "==================================================================="

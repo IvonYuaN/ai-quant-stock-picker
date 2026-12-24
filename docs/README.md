@@ -1,34 +1,15 @@
-# Docs Index
+# AQSP 工作指南
 
-当前目录只保留**长期有效、需要持续维护**的文档；过期说明直接删除，过程查 Git 和 PR。
+先看[项目现状](CURRENT_STATE.md)，确认正在运行的版本、未验收项和数据单位。按任务选择一条入口。
 
-> 🔎 **先看 `CURRENT_STATE.md`** —— 项目现状的单一事实来源（多 agent 并行开发，用它对齐"现在是什么"）。
+| 要做什么 | 从哪里开始 |
+|---|---|
+| 开发或评审 | [架构和交付顺序](architecture.md) → [编码规则](../AGENTS.md) → [操作边界](agent-operating-boundaries.md)。原则见[项目宪法](CONSTITUTION.md) |
+| 使用和验收工作台 | [页面、候选、持仓与提醒](DASHBOARD_GUIDE.md) · [路由和刷新](information-architecture.md) |
+| 维护服务和数据 | [两机分工、配置、备份与恢复](two-node-handoff.md) · [告警和故障排查](monitoring-boundary.md) |
+| 做研究或复核结论 | [实验与数据门禁](experiment_framework.md) · [历史对照](walkforward-failures.md) · [人工参考前检查](checklist_before_live.md) |
+| 配置外发或上传 | [密钥与上传范围](secret-and-upload-policy.md) · [邮件配置](email-setup.md) |
 
-当前正式公网入口是 **AQSP React + FastAPI**：React/Vite 监听 `127.0.0.1:5899`，FastAPI 监听 `127.0.0.1:8900`，由 Nginx/宝塔统一代理到域名。旧 Streamlit/8501 只属于历史回滚路径，不是当前部署入口。
+## 维护方式
 
-## Active
-
-- `CURRENT_STATE.md`: **项目现状（单一事实来源）** —— 定位红线 / 拓扑 / 数据面 / LLM 能力 / 前端 IA / 进行中 / 数据单位
-- `architecture.md`: 项目架构、边界、模块契约、PR 顺序
-- `CONSTITUTION.md`: 项目宪法（最高准则）
-- `agent-operating-boundaries.md`: 本地开发 / GitHub / 服务器 / 公网入口四层边界
-- `two-node-handoff.md`: 双机交接的历史背景，当前职责以项目现状为准
-- `checklist_before_live.md`: 半实盘/人工参考前的实盘前清单
-- `daily-operation.md`: 日常操作说明
-- `email-setup.md`: 邮件通知配置
-- `monitoring-boundary.md`: `aqsp monitor` 运行边界（防"CI 绿灯"被误读为系统健康）
-- `momentum-diagnosis.md`: 动量诊断说明
-- `open_source_research.md`: 开源研究整理
-- `secret-and-upload-policy.md`: 上传与密钥策略
-- `server-dashboard-deployment.md`: React + FastAPI 服务器前端部署与历史回滚
-- `short-term-realtime-roadmap.md`: 短线实时目标、边界、并行主线和控偏入口
-- `simple-server-mode.md`: GitHub -> 云服务器自动更新运行模式
-- `TROUBLESHOOTING.md`: 常见故障排查手册
-- `vibe-research-migration.md`: AQSP 对外（研究前台）最小只读桥接契约
-- `DASHBOARD_GUIDE.md`: 研究工作台（React 入口 + 历史 Streamlit 回滚）使用指南
-- `STRATEGY_HEALTH_INTEGRATION.md`: 策略健康度监控（`aqsp.monitor.strategy_health`）集成指南
-- `walkforward-2026-05.md`: walk-forward 报告落点（**亦是 `aqsp walkforward --report` 默认路径，勿删**）
-
-## 研究证据
-
-[历史实验及审计依据](archive/README.md)仅供复核既有结论。
+每个主题只维护一份正文。更新时替换旧结论，删除失效说明。运行日志、发布回执和阶段进展留在对应 PR，不另建总结。CLI 默认报告、原始数据审计及三个可单独加载的操作手册保留各自路径。
