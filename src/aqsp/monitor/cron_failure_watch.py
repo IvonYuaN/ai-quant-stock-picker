@@ -126,6 +126,12 @@ class CronJob:
     # 回流状态文件（`fetch_cron_logs.sh` 写）；存在时优先于旧日志副本判定，
     # 防止「回流中断」被上次成功拉到的旧副本掩盖。
     fetch_state_path: Path | None = None
+    # 停跑超过这个小时数才升级为告警（`stale` 状态本身只用于展示）。
+    #
+    # 🔴 为什么要有第二级阈值：这些任务按工作日跑（`max_age_hours=26`），
+    # 周末不跑就会自然「超期」。若 26h 一到就告警，周末必然刷屏 ⇒ 真告警被噪声淹没。
+    # 72h 覆盖「周五跑完 → 周一上午」的正常间隔（≤64h），连续 3 天没更新才升级。
+    stale_alert_after_hours: float = 72.0
     failure_patterns: tuple[str, ...] = DEFAULT_FAILURE_PATTERNS
     success_patterns: tuple[str, ...] = DEFAULT_SUCCESS_PATTERNS
     start_patterns: tuple[str, ...] = DEFAULT_RUN_START_PATTERNS
@@ -143,10 +149,19 @@ class JobVerdict:
     # 失败原文片段，给人看的
     excerpt: str = ""
     reason: str = ""
+    # `stale` 是否已升级为告警（停跑超过 `stale_alert_after_hours`）。
+    stale_alert: bool = False
 
     @property
     def needs_alert(self) -> bool:
-        """`unknown` 也要告警 —— 检测器失明本身就是故障。"""
+        """`unknown` 也要告警 —— 检测器失明本身就是故障。
+
+        `stale` 平时只用于展示（周末不跑必然超期），但停跑超过
+        `stale_alert_after_hours` 就是真事故（数据链断了几天没人知道），
+        必须升级为告警。
+        """
+        if self.stale_alert:
+            return True
         return self.status in {STATUS_FAILING, STATUS_UNKNOWN}
 
     def signature(self) -> str:
@@ -307,6 +322,11 @@ def check_job(job: CronJob, now: datetime) -> JobVerdict:
 
     # stale 优先于 failing：任务根本没在跑时，讨论「上一轮失败」没有意义。
     if age_hours > job.max_age_hours:
+        escalate = age_hours > job.stale_alert_after_hours
+        reason = "日志 %.1fh 未更新（上限 %.1fh）：任务可能已停跑" % (
+            age_hours, job.max_age_hours)
+        if escalate:
+            reason += "；已超过 %.1fh 停跑线，按事故告警" % job.stale_alert_after_hours
         return JobVerdict(
             label=job.label,
             status=STATUS_STALE,
@@ -314,8 +334,8 @@ def check_job(job: CronJob, now: datetime) -> JobVerdict:
             age_hours=age_hours,
             run_lines=len(last_run),
             run_count=len(runs),
-            reason="日志 %.1fh 未更新（上限 %.1fh）：任务可能已停跑"
-            % (age_hours, job.max_age_hours),
+            reason=reason,
+            stale_alert=escalate,
         )
 
     fail_res = _compile(job.failure_patterns)
@@ -388,12 +408,14 @@ def summarize(verdicts: Sequence[JobVerdict]) -> dict[str, int]:
 def build_markdown(verdicts: Sequence[JobVerdict], threshold_hours: float) -> str:
     """告警正文。必须带「哪个任务、错在哪、怎么修」。"""
     bad = [v for v in verdicts if v.needs_alert]
-    stale = [v for v in verdicts if v.status == STATUS_STALE]
+    # 已升级为告警的 stale 已经在上面的明细里，这里只列「仅展示、不告警」的停跑项。
+    stale = [v for v in verdicts
+             if v.status == STATUS_STALE and not v.stale_alert]
     missing = [v for v in verdicts if v.status == STATUS_MISSING]
     counts = summarize(verdicts)
 
     lines = [
-        "# ⚠️ 定时任务失败 %d 个" % len(bad),
+        "# ⚠️ 定时任务异常 %d 个" % len(bad),
         "",
         "| 状态 | 数量 |",
         "| --- | --- |",
@@ -443,6 +465,8 @@ def build_markdown(verdicts: Sequence[JobVerdict], threshold_hours: float) -> st
         "3. 依赖类（`ModuleNotFoundError`）：确认 cron 用的是正确的 venv 解释器；",
         "4. 数据类（`DataError` / `FreshnessError`）：先看数据新鲜度再谈任务本身；",
         "5. 修完手工跑一次，确认最后一轮无失败特征。",
+        "6. 停跑类（stale）：确认 crontab 条目还在、`aqsp-scheduler-current` 软链已更新、",
+        "   机器负载没有把任务挤掉（看 runner 的 load1 与任务被杀记录）。",
         "",
         "---",
         "",
