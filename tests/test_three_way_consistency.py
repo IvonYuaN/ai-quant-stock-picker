@@ -27,11 +27,12 @@ def _make_pick(
     rating: str = "buy_candidate",
     candidate_status: str = "延续上升",
     candidate_blocker: str = "",
+    date: str = "2026-06-05",
 ) -> PickResult:
     return PickResult(
         symbol=symbol,
         name=name,
-        date="2026-06-05",
+        date=date,
         close=220.5,
         score=score,
         rating=rating,
@@ -400,3 +401,144 @@ def test_three_way_consistency_duplicate_event_deduped(
     frame = provider.latest_signal_frame(limit=10)
     assert not frame.empty
     assert frame["代码"].duplicated().sum() == 0
+
+
+def test_three_way_consistency_missing_data(
+    tmp_path: Path,
+) -> None:
+    """Missing data: source returns no frames — all three views show empty.
+
+    Simulates a data source failure where the run has metadata but zero
+    picks. Ledger records the run, notification says no candidates, page
+    shows empty frame.
+    """
+    from aqsp.core.types import RunMetadata
+
+    ledger_path = tmp_path / "predictions.jsonl"
+    append_predictions(
+        ledger_path,
+        [],
+        thresholds_version="test-v1",
+        regime="bull",
+        run_metadata=RunMetadata(
+            requested_source="online_first",
+            actual_source="eastmoney",
+            source_freshness_tier="fresh",
+            source_coverage_tier="full",
+            source_local_status="online",
+            source_health_label="healthy",
+            source_health_message="eastmoney 健康",
+            fallback_used=False,
+            explicit_symbol_count=0,
+            resolved_symbol_count=0,
+            fetched_frame_count=0,
+            screened_count=0,
+            final_count=0,
+            min_price=0.0,
+            max_price=0.0,
+            min_avg_amount=0.0,
+            online_factors_enabled=False,
+            thresholds_version="test-v1",
+            data_latest_trade_date="2026-06-05",
+            workload="daily",
+        ),
+    )
+
+    # Ledger: run metadata recorded, no prediction rows
+    ledger_rows = [
+        r for r in read_ledger(ledger_path)
+        if r.get("symbol", "").strip() and r.get("symbol") != "__RUN__"
+    ]
+    assert len(ledger_rows) == 0
+
+    # Notification: explicitly says no candidates
+    markdown = build_daily_run_notification(
+        run_date="2026-06-05",
+        tradable=[],
+        actual_source="eastmoney",
+        source_health_label="healthy",
+        source_health_message="eastmoney 健康",
+    )
+    assert "今日无清晰候选" in markdown
+
+    # Page: empty frame (no signal rows)
+    provider = DashboardDataProvider(
+        ledger_path=str(ledger_path),
+        paper_ledger_path=str(tmp_path / "paper.jsonl"),
+        logs_path=str(tmp_path / "logs"),
+        reports_dir=str(tmp_path / "reports"),
+    )
+    frame = provider.latest_signal_frame(limit=10)
+    assert frame.empty
+
+
+def test_three_way_consistency_cross_day(
+    tmp_path: Path,
+) -> None:
+    """Cross-day: picks from different dates coexist in ledger.
+
+    Page shows only the latest date's picks. Ledger retains all dates.
+    Notification shows only the run date's picks.
+    """
+    pick_today = _make_pick(
+        symbol="300750",
+        name="宁德时代",
+        score=73.0,
+        date="2026-06-05",
+    )
+    pick_yesterday = _make_pick(
+        symbol="000001",
+        name="平安银行",
+        score=62.0,
+        rating="watch",
+        candidate_status="新晋",
+        date="2026-06-04",
+    )
+    ledger_path = tmp_path / "predictions.jsonl"
+    append_predictions(
+        ledger_path,
+        [pick_today],
+        thresholds_version="test-v1",
+        regime="bull",
+    )
+    append_predictions(
+        ledger_path,
+        [pick_yesterday],
+        thresholds_version="test-v1",
+        regime="bull",
+    )
+
+    # Ledger: both dates present
+    ledger_rows = [
+        r for r in read_ledger(ledger_path)
+        if r.get("symbol", "").strip() and r.get("symbol") != "__RUN__"
+    ]
+    assert len(ledger_rows) == 2
+    dates = {r["signal_date"] for r in ledger_rows}
+    assert dates == {"2026-06-05", "2026-06-04"}
+
+    # Notification: only today's pick in candidate table
+    markdown = build_daily_run_notification(
+        run_date="2026-06-05",
+        tradable=[pick_today],
+        actual_source="eastmoney",
+        source_health_label="healthy",
+        source_health_message="eastmoney 健康",
+    )
+    assert "300750 宁德时代" in markdown
+    assert "2026-06-05" in markdown
+
+    # Page: only latest date's picks
+    provider = DashboardDataProvider(
+        ledger_path=str(ledger_path),
+        paper_ledger_path=str(tmp_path / "paper.jsonl"),
+        logs_path=str(tmp_path / "logs"),
+        reports_dir=str(tmp_path / "reports"),
+    )
+    frame = provider.latest_signal_frame(limit=10)
+    assert not frame.empty
+    # Only today's symbol appears (latest_signal_frame filters by latest date)
+    page_symbols = set(frame["代码"])
+    assert "300750" in page_symbols
+    # Yesterday's pick should NOT be in the latest frame
+    assert "000001" not in page_symbols
