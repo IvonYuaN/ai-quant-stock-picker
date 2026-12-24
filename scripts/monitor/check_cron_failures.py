@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -121,18 +122,40 @@ def _default_jobs() -> list[CronJob]:
         )
         local_root = str(data_root / "cron_logs")
     local_dir = Path(local_root)
+    state_dir = local_dir / ".fetch_state"
 
     jobs: list[CronJob] = []
     for label, path, age in DEFAULT_RUNNER_JOBS:
         remote = Path(path)
         local = local_dir / remote.name
         # 本地副本存在就用它 —— 它才是「prod 能看到的最新状态」。
+        # 同时绑定 `fetch_cron_logs.sh` 写的逐日志回流状态：回流中断/停跑时
+        # 判 unknown，不让上次成功拉到的旧副本掩盖真实故障。
+        # 仅对仓库内能核实的收尾行声明成功标记（`exclusion_paper_sleeve.py`
+        # 与 `exclusion_paper_sleeve_h10.py` 均打印 `累积: ... t=`），
+        # 让输出格式变更的失明进入 unknown 告警；其余 4 条日志的收尾格式
+        # 无仓库证据，不盲猜，避免误报（仍由 fetch_state 与 stale 保护）。
         jobs.append(CronJob(
             label=label,
             log_path=local if local.exists() else remote,
             max_age_hours=age,
+            expect_success_marker=label in {"exclusion_sleeve", "exclusion_h10"},
+            fetch_state_path=(state_dir / (remote.name + ".json"))
+            if local.exists() else None,
         ))
     return jobs
+
+
+def notification_kind(verdicts: list) -> str:
+    """告警去重 kind：只由「需要告警的任务集合」决定，定长且无尾部截断。
+
+    同一批失败无论何时重复判定都得到同一个 kind ⇒ `reserve_notification` 不会
+    重复发；任一任务新增/恢复/改变失败特征 ⇒ kind 改变 ⇒ 新告警必达。
+    """
+    sig_payload = "|".join(sorted(v.signature() for v in verdicts if v.needs_alert))
+    return "cron_failures_" + hashlib.sha256(
+        sig_payload.encode("utf-8")
+    ).hexdigest()[:16]
 
 
 def _load_dotenv_if_needed() -> None:
@@ -233,11 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         print("[cron-watch] ⇒ 需要告警但发不出去。这不等于「无需告警」。", file=sys.stderr)
         return 1
 
-    # 签名里带任务名 + 状态 + 命中特征：同一批失败只发一次，失败集合变化才再发。
-    kind = "cron_failures_" + "_".join(
-        sorted(v.signature().replace(":", "-").replace(",", "+") for v in actionable)
-    )
-    kind = kind[:120]  # 状态文件名长度保护
+    kind = notification_kind(verdicts)
     mode = os.environ.get("AQSP_NOTIFY_MODE", "summary").strip().lower() or "summary"
     results = dispatch_notification_once(
         md,

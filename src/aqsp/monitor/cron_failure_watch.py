@@ -24,12 +24,14 @@ release sha，每天报 `can't open file ...`，**连续空转 5 个交易日没
 4. `ok` —— 最近一轮运行无失败特征。
 
 另有一个独立维度 `unknown`：任务声明了「每轮都该打印某条成功标记」，但最近一轮
-里既没有成功标记也没有失败特征 —— 说明**输出格式变了**，检测器失明了。
-这种必须单列，不能并入 `ok`（否则检测器自己就成了静默失败源）。
+里既没有成功标记也没有失败特征 —— 说明**输出格式变了**，检测器失明了；
+或 `fetch_cron_logs.sh` 的逐日志回流状态为 `ok=false` / 回流本身已超期 ——
+说明旧副本不能代表最新状态。这两种都必须单列，不能并入 `ok`
+（否则检测器自己就成了静默失败源）。
 
 设计要点
 --------
-1. **纯读**：不 ssh、不执行任务、不改任何东西。日志由调用方准备好路径。
+1. **纯读**：不 ssh、不执行任务、不改任何东西。日志与回流状态由调用方准备好路径。
 2. **按轮次切分**：`split_runs()` 用「成功标记」或「时间戳行」把追加日志切成多轮，
    只看最后一轮。没有轮次标记时退化为「整个文件算一轮」并明确报出来。
 3. **失败特征可配**：默认覆盖 Python traceback、`can't open file`、
@@ -41,6 +43,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+import json
 import re
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -120,6 +123,9 @@ class CronJob:
     log_path: Path
     max_age_hours: float
     expect_success_marker: bool = False
+    # 回流状态文件（`fetch_cron_logs.sh` 写）；存在时优先于旧日志副本判定，
+    # 防止「回流中断」被上次成功拉到的旧副本掩盖。
+    fetch_state_path: Path | None = None
     failure_patterns: tuple[str, ...] = DEFAULT_FAILURE_PATTERNS
     success_patterns: tuple[str, ...] = DEFAULT_SUCCESS_PATTERNS
     start_patterns: tuple[str, ...] = DEFAULT_RUN_START_PATTERNS
@@ -205,8 +211,66 @@ def split_runs(
     return runs
 
 
+def _check_fetch_state(job: CronJob, now: datetime) -> JobVerdict | None:
+    """核对回流状态；返回非 None 时**直接**作为判定，不读旧日志副本。
+
+    C 线隔离回放暴露的两类失明：
+      · 回流中断时只保留旧副本 ⇒ 上次成功的旧内容把新失败掩盖成 ok；
+      · 回流本身停跑但旧副本还在 ⇒ 旧内容仍被当成「今天健康」。
+    两者都必须判 `unknown`（独立一态，needs_alert=True），而不是 ok 或 stale。
+    状态文件不存在时返回 None（兼容直接在日志所在机器判定的场景）。
+    """
+    state_path = job.fetch_state_path
+    if state_path is None or not state_path.exists():
+        return None
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return JobVerdict(
+            label=job.label,
+            status=STATUS_UNKNOWN,
+            log_path=str(job.log_path),
+            failures=["fetch:invalid_state"],
+            reason="回流状态文件损坏：%s" % exc,
+        )
+    if not isinstance(state, dict):
+        return JobVerdict(
+            label=job.label,
+            status=STATUS_UNKNOWN,
+            log_path=str(job.log_path),
+            failures=["fetch:invalid_state"],
+            reason="回流状态文件格式非法",
+        )
+    if state.get("ok") is not True:
+        reason = str(state.get("reason") or "unknown fetch failure")
+        return JobVerdict(
+            label=job.label,
+            status=STATUS_UNKNOWN,
+            log_path=str(job.log_path),
+            failures=["fetch:%s" % reason],
+            reason="回流中断，旧副本不能代表最新状态：%s" % reason,
+        )
+    epoch = state.get("fetched_at_epoch")
+    if isinstance(epoch, (int, float)) and not isinstance(epoch, bool):
+        age_hours = max(0.0, (now.timestamp() - float(epoch)) / 3600.0)
+        if age_hours > job.max_age_hours:
+            return JobVerdict(
+                label=job.label,
+                status=STATUS_UNKNOWN,
+                log_path=str(job.log_path),
+                age_hours=age_hours,
+                failures=["fetch:stale"],
+                reason="回流已 %.1fh 未发生（上限 %.1fh）：旧副本不可信"
+                % (age_hours, job.max_age_hours),
+            )
+    return None
+
+
 def check_job(job: CronJob, now: datetime) -> JobVerdict:
     """判定单个任务。`now` 必须由调用方传入（禁止裸 `datetime.now()`）。"""
+    fetch_verdict = _check_fetch_state(job, now)
+    if fetch_verdict is not None:
+        return fetch_verdict
     path = job.log_path
     if not path.exists():
         return JobVerdict(
@@ -240,7 +304,6 @@ def check_job(job: CronJob, now: datetime) -> JobVerdict:
     runs = split_runs(text, job.success_patterns, job.failure_patterns,
                       job.start_patterns)
     last_run = runs[-1] if runs else []
-    last_text = "\n".join(last_run)
 
     # stale 优先于 failing：任务根本没在跑时，讨论「上一轮失败」没有意义。
     if age_hours > job.max_age_hours:
@@ -279,7 +342,10 @@ def check_job(job: CronJob, now: datetime) -> JobVerdict:
 
     if job.expect_success_marker:
         succ_res = _compile(job.success_patterns)
-        if not any(p.search(last_text) for p in succ_res):
+        # 🔴 必须逐行匹配：`DEFAULT_SUCCESS_PATTERNS` 含 `^` 行首锚定，
+        # 对整段 last_text 做 search 时只有第一行能命中等价锚点，
+        # 第二行的 `累积: ... t=` 收尾行会被漏掉 ⇒ 开 marker 后全判 unknown（失明）。
+        if not any(p.search(line) for line in last_run for p in succ_res):
             return JobVerdict(
                 label=job.label,
                 status=STATUS_UNKNOWN,

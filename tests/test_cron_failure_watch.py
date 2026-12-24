@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -180,3 +181,78 @@ def test_empty_log_file_is_not_treated_as_ok(tmp_path):
     v = check_job(CronJob("e", p, max_age_hours=26), _now())
     assert v.run_count == 0
     assert v.status == STATUS_OK
+
+
+# ---------------------------------------------------------------------------
+# C 线：回流状态先于旧日志副本判定
+# ---------------------------------------------------------------------------
+
+
+def _write_state(tmp_path: Path, name: str, payload: dict) -> Path:
+    state = tmp_path / ".fetch_state" / (name + ".json")
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(json.dumps(payload), encoding="utf-8")
+    return state
+
+
+def test_failed_fetch_state_hides_old_success_and_alerts(tmp_path):
+    """🔴 回流中断时，上次成功拉到的旧副本不能让检测器判 ok。"""
+    p = _write(tmp_path, "h10.log", MIXED_LOG, age_hours=1)
+    state = _write_state(tmp_path, "h10.log", {
+        "ok": False, "fetched_at_epoch": _now().timestamp(),
+        "remote_mtime": None, "reason": "runner unreachable",
+    })
+    v = check_job(
+        CronJob("exclusion_h10", p, max_age_hours=26,
+                expect_success_marker=True, fetch_state_path=state),
+        _now(),
+    )
+    assert v.status == STATUS_UNKNOWN
+    assert v.needs_alert
+    assert "runner unreachable" in v.reason
+    assert "fetch:runner unreachable" in v.signature()
+
+
+def test_fresh_ok_fetch_state_allows_reading_log(tmp_path):
+    """回流正常且新鲜 ⇒ 按日志内容判定（恢复后回到 ok）。"""
+    p = _write(tmp_path, "h10.log", MIXED_LOG, age_hours=1)
+    state = _write_state(tmp_path, "h10.log", {
+        "ok": True, "fetched_at_epoch": _now().timestamp(),
+        "remote_mtime": None, "reason": "ok",
+    })
+    v = check_job(
+        CronJob("exclusion_h10", p, max_age_hours=26,
+                expect_success_marker=True, fetch_state_path=state),
+        _now(),
+    )
+    assert v.status == STATUS_OK
+    assert not v.needs_alert
+
+
+def test_stale_fetch_state_is_unknown_not_ok(tmp_path):
+    """回流本身停跑：状态虽 ok=true，但已超期 ⇒ 旧副本不可信。"""
+    p = _write(tmp_path, "h10.log", MIXED_LOG, age_hours=1)
+    state = _write_state(tmp_path, "h10.log", {
+        "ok": True, "fetched_at_epoch": _now().timestamp() - 100 * 3600,
+        "remote_mtime": None, "reason": "ok",
+    })
+    v = check_job(
+        CronJob("exclusion_h10", p, max_age_hours=26, fetch_state_path=state),
+        _now(),
+    )
+    assert v.status == STATUS_UNKNOWN
+    assert v.needs_alert
+    assert "fetch:stale" in v.failures
+
+
+def test_corrupt_fetch_state_fails_closed(tmp_path):
+    """状态文件损坏时 fail-closed 到 unknown，不退回旧副本判 ok。"""
+    p = _write(tmp_path, "h10.log", MIXED_LOG, age_hours=1)
+    state = _write_state(tmp_path, "h10.log", {})
+    state.write_text("{not-json", encoding="utf-8")
+    v = check_job(
+        CronJob("exclusion_h10", p, max_age_hours=26, fetch_state_path=state),
+        _now(),
+    )
+    assert v.status == STATUS_UNKNOWN
+    assert "fetch:invalid_state" in v.failures
