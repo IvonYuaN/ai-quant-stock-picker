@@ -48,7 +48,20 @@ def _render(batch: dict[str, Any]) -> str:
         if item['role'] == 'invalidation':
             return {'met': '失效条件已触发，需复核', 'unmet': '失效条件未触发'}.get(item['status'], labels.get(item['status'], '待核验'))
         return labels.get(item['status'], '待核验')
-    condition_lines = [f"{_text(item['label'])}：{status_text(item)}" for item in checks]
+    condition_lines = []
+    for item in checks:
+        line = f"{_text(item['label'])}：{status_text(item)}"
+        # Itemize manual check details (text premises) into separate lines.
+        if item['role'] == 'manual' and item.get('detail'):
+            detail = item['detail']
+            # Split on sentence boundaries already present in the detail.
+            parts = re.split(r'(?<=[。；;])', detail)
+            for part in parts:
+                part = part.strip()
+                if part:
+                    condition_lines.append(_text(part))
+        else:
+            condition_lines.append(line)
     # Old frozen journal messages must retain their byte-for-byte rendering.
     footer = ('保持暂缓，人工复核原前提与失效说明；当前记录不是参与或成交信号。'
               if row.get('condition_checks') and batch['watch']['choice'] == 'defer' else

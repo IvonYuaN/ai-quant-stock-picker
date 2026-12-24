@@ -164,9 +164,11 @@ def mask_technical_facts(text: str, facts: TechnicalEvidence, *, historical: boo
             # Keep negative limitations such as “不代表当前放量” readable;
             # an explicit postposed current assertion cannot relabel history.
             assertion = re.sub(r'(?:不|未|不能)(?:代表|证明|说明|等同于|视为|当作|认定为)[^，,。；;]*', '', clause)
-            if (not re.search(_FROZEN, clause) or re.search(r'(?:当前|实时|最新|现在|今日实时)', prefix)
+            # A sourced value is consumed even without an explicit frozen marker;
+            # current/realtime relabeling is still blocked.
+            if (re.search(r'(?:当前|实时|最新|现在|今日实时)', prefix)
                     or re.search(r'(?:当前|实时|最新)(?:的)?\s*(?:量比|指标|RSI|MACD|KDJ|动能|偏离|数值)', assertion, re.IGNORECASE)):
-                raise ValueError('冻结技术事实必须说明原研究身份，不能冒充当前指标')
+                raise ValueError('冻结技术事实不能冒充当前指标')
             if historical and not re.search(r'(?:采用时|原研究|原冻结|历史)', clause):
                 raise ValueError('历史技术事实只能说明原研究，不能作为当前依据')
             if float(match[1]) != fact['value']:
