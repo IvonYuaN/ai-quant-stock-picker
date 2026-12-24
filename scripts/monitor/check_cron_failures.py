@@ -225,6 +225,11 @@ def main(argv: list[str] | None = None) -> int:
     print("[cron-watch] 汇总: ok=%d failing=%d unknown=%d stale=%d missing=%d"
           % (counts[STATUS_OK], counts[STATUS_FAILING], counts[STATUS_UNKNOWN],
              counts[STATUS_STALE], counts[STATUS_MISSING]))
+    stale_alerts = [v for v in verdicts
+                    if v.status == STATUS_STALE and v.stale_alert]
+    if stale_alerts:
+        print("[cron-watch] 其中 %d 个任务停跑已超阈值（按事故告警）：%s"
+              % (len(stale_alerts), "、".join(v.label for v in stale_alerts)))
 
     actionable = [v for v in verdicts if v.needs_alert]
     if args.allow_missing:

@@ -256,3 +256,46 @@ def test_corrupt_fetch_state_fails_closed(tmp_path):
     )
     assert v.status == STATUS_UNKNOWN
     assert "fetch:invalid_state" in v.failures
+
+
+# ---------------------------------------------------------------------------
+# C 线：停跑（stale）分级 —— 周末不刷屏，真停跑要告警
+# ---------------------------------------------------------------------------
+
+
+def test_stale_within_escalation_window_does_not_alert(tmp_path):
+    """🔴 周末不跑必然超期（周五跑完 → 周一上午约 60h）⇒ 不能就告警。"""
+    p = _write(tmp_path, "h10.log", MIXED_LOG, age_hours=60)
+    v = check_job(CronJob("exclusion_h10", p, max_age_hours=26), _now())
+    assert v.status == STATUS_STALE
+    assert not v.stale_alert
+    assert not v.needs_alert
+
+
+def test_stale_beyond_escalation_window_alerts(tmp_path):
+    """停跑超过 72h ＝ 数据链断了几天没人知道 ⇒ 必须升级为告警。"""
+    p = _write(tmp_path, "h10.log", MIXED_LOG, age_hours=100)
+    v = check_job(CronJob("exclusion_h10", p, max_age_hours=26), _now())
+    assert v.status == STATUS_STALE
+    assert v.stale_alert
+    assert v.needs_alert
+    assert "停跑线" in v.reason
+
+
+def test_escalated_stale_appears_in_alert_markdown(tmp_path):
+    """升级后的停跑必须进告警正文，而不是只躺在「停跑/缺失」附注里。"""
+    p = _write(tmp_path, "h10.log", MIXED_LOG, age_hours=100)
+    v = check_job(CronJob("exclusion_h10", p, max_age_hours=26), _now())
+    md = build_markdown([v], threshold_hours=0.0)
+    assert "## exclusion_h10 —— stale" in md
+    assert "停跑线" in md
+    assert "crontab" in md
+
+
+def test_non_escalated_stale_stays_out_of_alert_section(tmp_path):
+    """未升级的停跑只作展示，不进告警明细（否则周末刷屏）。"""
+    p = _write(tmp_path, "h10.log", MIXED_LOG, age_hours=40)
+    v = check_job(CronJob("exclusion_h10", p, max_age_hours=26), _now())
+    md = build_markdown([v], threshold_hours=0.0)
+    assert "## exclusion_h10 —— stale" not in md
+    assert "停跑 / 缺失" in md

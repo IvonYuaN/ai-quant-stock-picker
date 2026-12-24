@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -160,6 +161,39 @@ def test_replay_unreachable_runner_marks_every_job_unknown(tmp_path, monkeypatch
     r = rp.fetch(ssh_fail="1")
     assert r.returncode == 1
     assert {v.status for v in rp.verdicts()} == {STATUS_UNKNOWN}
+
+
+def test_replay_long_stop_escalates_to_alert(tmp_path, monkeypatch):
+    """🔴 停跑 100 小时（4 天）无人知道：判 stale 且必须升级为告警。"""
+    rp = Replay(tmp_path, monkeypatch)
+    old = str(int(time.time()) - 100 * 3600)
+    r = rp.fetch(mtime=old)
+    assert r.returncode == 0, r.stderr
+    v = {x.label: x for x in rp.verdicts()}["exclusion_h10"]
+    assert v.status == STATUS_STALE
+    assert v.needs_alert, "停跑超过阈值仍不告警 = 数据链断了几天没人知道"
+
+
+def test_replay_weekend_gap_does_not_alert(tmp_path, monkeypatch):
+    """周末不跑（约 60h）不得刷屏告警。"""
+    rp = Replay(tmp_path, monkeypatch)
+    weekend = str(int(time.time()) - 60 * 3600)
+    r = rp.fetch(mtime=weekend)
+    assert r.returncode == 0, r.stderr
+    v = {x.label: x for x in rp.verdicts()}["exclusion_h10"]
+    assert v.status == STATUS_STALE
+    assert not v.needs_alert, "周末间隔不应升级为告警"
+
+
+def test_replay_recovery_after_stop_clears_alert(tmp_path, monkeypatch):
+    """恢复运行后回到 ok，告警自动解除。"""
+    rp = Replay(tmp_path, monkeypatch)
+    rp.fetch(mtime=str(int(time.time()) - 100 * 3600))
+    assert {x.label: x for x in rp.verdicts()}["exclusion_h10"].needs_alert
+    rp.fetch(mtime=str(int(time.time())))
+    v = {x.label: x for x in rp.verdicts()}["exclusion_h10"]
+    assert v.status == STATUS_OK
+    assert not v.needs_alert
 
 
 def test_notification_kind_distinguishes_failure_sets_without_truncation():
