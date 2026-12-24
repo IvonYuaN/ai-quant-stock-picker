@@ -19,7 +19,7 @@
 # 1. 旧版每轮 `mv` 都会把本地副本 mtime 刷成「拉取时刻」。runner 停跑 100 小时，
 #    prod 每天照拉旧尾部，本地副本仍是 age=0.0h ⇒ 检测器全判 ok，`stale` 永不触发。
 #    现在单次 ssh 同时取远端真实 mtime（`__AQSP_MTIME__`）与 tail 内容，落盘后
-#    `touch -d @<remote_mtime>` 对齐，让 stale 按远端真实更新时间生效。
+#    以 `os.utime` 对齐，让 stale 按远端真实更新时间生效。
 # 2. 旧版单个日志回流失败时只删 .tmp、保留旧副本，退出码仍是 0；下游读到的是
 #    上次成功时的旧内容 ⇒ 「旧成功掩盖新失败」。现在逐日志写
 #    `${DEST_DIR}/.fetch_state/<name>.json`（ok / fetched_at_epoch / remote_mtime /
