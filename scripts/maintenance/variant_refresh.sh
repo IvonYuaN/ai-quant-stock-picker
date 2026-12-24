@@ -217,6 +217,39 @@ fi
 
 mkdir -p "$(dirname "$OUTPUT_PATH")" "$(dirname "$LOCK_PATH")" "$(dirname "$CURSOR_PATH")" "$(dirname "$STATUS_PATH")"
 log "开始变体刷新：max_symbols=${MAX_SYMBOLS} profiles=${PROFILE_BATCH_SIZE} batches=${MAX_STAGE_BATCHES} timeout=${MAX_RUNTIME_SECONDS}s nice=${NICE_LEVEL}"
+
+# 🔴 #741：临时 SQLite 副本的生命周期归**父进程**，不归被 timeout 包裹的子进程。
+# 外层 `timeout --signal=TERM --kill-after=15s` 到期直接发 SIGTERM/SIGKILL，
+# Python 来不及执行 `TemporaryDirectory.__exit__` / `finally`，于是
+# `/tmp/aqsp-variant-db-*` 反复残留。这里每次运行 mktemp 一个独占目录，
+# 退出时（正常/异常/TERM/超时/强杀）只回收这一份：
+#   * 绝不扫描/删除其它运行创建的同名前缀目录（并发隔离）；
+#   * 绝不触碰原库 MARKET_DB、旧产物 OUTPUT_PATH 与旧快照。
+TEMP_BASE="${TMPDIR:-/tmp}"
+VARIANT_TEMP_ROOT="$(mktemp -d "${TEMP_BASE}/aqsp-variant-db-XXXXXXXX")"
+export TMPDIR="$VARIANT_TEMP_ROOT"
+export AQSP_VARIANT_TEMP_ROOT="$VARIANT_TEMP_ROOT"
+VARIANT_CHILD_PID=""
+cleanup_variant_temp_root() {
+    local rc=$?
+    trap - EXIT INT TERM HUP
+    # 父进程被 TERM/HUP 时，先让子进程退出再删目录，避免删掉仍在写入的文件。
+    if [ -n "$VARIANT_CHILD_PID" ]; then
+        kill -TERM "$VARIANT_CHILD_PID" 2>/dev/null || true
+        wait "$VARIANT_CHILD_PID" 2>/dev/null || true
+        VARIANT_CHILD_PID=""
+    fi
+    if [ -n "${VARIANT_TEMP_ROOT:-}" ] \
+        && [[ "$VARIANT_TEMP_ROOT" == "${TEMP_BASE}/aqsp-variant-db-"* ]] \
+        && [ ! -L "$VARIANT_TEMP_ROOT" ] && [ -d "$VARIANT_TEMP_ROOT" ]; then
+        rm -rf -- "$VARIANT_TEMP_ROOT"
+    fi
+    exit "$rc"
+}
+trap cleanup_variant_temp_root EXIT
+trap 'exit 143' INT TERM
+trap 'exit 129' HUP
+
 started_at="$(date +%s)"
 for batch_index in $(seq 1 "$MAX_STAGE_BATCHES"); do
     elapsed=$(( $(date +%s) - started_at ))
@@ -233,20 +266,27 @@ for batch_index in $(seq 1 "$MAX_STAGE_BATCHES"); do
         refresh_home_snapshot
         exit 124
     fi
-    if timeout --foreground --signal=TERM --kill-after=15s "${remaining}s" \
+    # 后台 + wait：父进程收到 TERM/HUP 时 wait 会立即被中断，EXIT trap 才能
+    #  及时终止子进程并回收本次独占临时目录；前台命令会等到子进程自然结束。
+    timeout --foreground --signal=TERM --kill-after=15s "${remaining}s" \
         nice -n "$NICE_LEVEL" "$PYTHON_BIN" "$PROJECT_ROOT/scripts/refresh_variant_results_from_market_db.py" \
         --market-db "$MARKET_DB" \
         --output "$OUTPUT_PATH" \
         --max-symbols "$MAX_SYMBOLS" \
         --profile-batch-size "$PROFILE_BATCH_SIZE" \
         --max-runtime-seconds "$remaining" \
+        --temp-root "$VARIANT_TEMP_ROOT" \
         --lock-file "$LOCK_PATH" \
         --cursor-file "$CURSOR_PATH" \
         --focus-snapshot "$FOCUS_SNAPSHOT" \
-        --status-file "$STATUS_PATH" >>"$LOG_FILE" 2>&1; then
+        --status-file "$STATUS_PATH" >>"$LOG_FILE" 2>&1 &
+    VARIANT_CHILD_PID=$!
+    if wait "$VARIANT_CHILD_PID"; then
+        VARIANT_CHILD_PID=""
         :
     else
         status=$?
+        VARIANT_CHILD_PID=""
         # 124 = timeout 到期；137 = TERM 被忽略后 KILL。两者都算超时。
         if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
             failure_state="timed_out"

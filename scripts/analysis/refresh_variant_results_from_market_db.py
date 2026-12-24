@@ -19,6 +19,7 @@ import re
 import signal
 import sqlite3
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -90,6 +91,10 @@ class VariantRefreshTimeout(TimeoutError):
 
 class VariantRefreshLocked(RuntimeError):
     """Raised when another bounded variant refresh owns the runtime lock."""
+
+
+class VariantRefreshTerminated(BaseException):
+    """外层 SIGTERM 中止；继承 BaseException 以绕过业务 except Exception，仍执行 finally。"""
 
 
 def validate_market_db(db_path: Path) -> None:
@@ -769,6 +774,28 @@ def refresh_lock(lock_path: Path, wait_seconds: float) -> Iterator[None]:
 
 
 @contextlib.contextmanager
+def sigterm_cleanup() -> Iterator[None]:
+    """把外层 SIGTERM 转成异常，让 TemporaryDirectory / 锁的 finally 正常执行。
+
+    #741：仅靠父进程回收临时根目录覆盖 SIGKILL；子进程直接收到 TERM 时
+    （例如手工 kill 或 systemd 未发整组信号）也应当自己清理临时 SQLite。
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _raise_terminated(_signum: int, _frame: Any) -> None:
+        raise VariantRefreshTerminated("variant refresh interrupted by SIGTERM")
+
+    previous_handler = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, _raise_terminated)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+
+
+@contextlib.contextmanager
 def runtime_budget(seconds: int) -> Iterator[None]:
     if seconds <= 0 or not hasattr(signal, "setitimer"):
         yield
@@ -794,6 +821,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--market-db", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--temp-db", type=Path)
+    parser.add_argument(
+        "--temp-root",
+        type=Path,
+        help="本次运行独占的临时根目录（由父进程创建并回收）。",
+    )
     parser.add_argument("--start")
     parser.add_argument("--end")
     parser.add_argument(
@@ -862,6 +894,7 @@ def main() -> int:
     previous = load_qualified_artifact(args.output)
     try:
         with (
+            sigterm_cleanup(),
             refresh_lock(lock_path, args.lock_wait_seconds),
             runtime_budget(args.max_runtime_seconds),
         ):
@@ -900,7 +933,15 @@ def main() -> int:
                 )
                 temp_db_context = contextlib.nullcontext(temp_db)
             else:
-                temp_db_context = tempfile.TemporaryDirectory(prefix="aqsp-variant-db-")
+                env_temp_root = os.environ.get("AQSP_VARIANT_TEMP_ROOT", "")
+                temp_root = getattr(args, "temp_root", None) or (
+                    Path(env_temp_root) if env_temp_root else None
+                )
+                if temp_root is not None and not temp_root.is_dir():
+                    raise ValueError(f"临时根目录不存在或不可写: {temp_root}")
+                temp_db_context = tempfile.TemporaryDirectory(
+                    prefix="aqsp-variant-db-", dir=temp_root
+                )
             with temp_db_context as temporary:
                 if args.temp_db:
                     run_db = temp_db
@@ -1069,4 +1110,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except VariantRefreshTerminated:
+        raise SystemExit(128 + int(signal.SIGTERM))
