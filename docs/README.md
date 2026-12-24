@@ -1,6 +1,6 @@
 # Docs Index
 
-当前目录只保留**长期有效、需要持续维护**的文档；试验记录和过程文档统一下沉到 `docs/archive/`。
+当前目录只保留**长期有效、需要持续维护**的文档；过期说明直接删除，过程查 Git 和 PR。
 
 > 🔎 **先看 `CURRENT_STATE.md`** —— 项目现状的单一事实来源（多 agent 并行开发，用它对齐"现在是什么"）。
 
@@ -29,10 +29,6 @@
 - `STRATEGY_HEALTH_INTEGRATION.md`: 策略健康度监控（`aqsp.monitor.strategy_health`）集成指南
 - `walkforward-2026-05.md`: walk-forward 报告落点（**亦是 `aqsp walkforward --report` 默认路径，勿删**）
 
-## Archive
+## 研究证据
 
-阶段性调试报告、试验记录、PR 过程文档已移动到：
-
-- `archive/experiments/`（walk-forward 试验、数据源验证、参数诊断）
-- `archive/process/`（PR 拆分、审查记录、排障过程、历史任务清单、已被取代的接手/模块指南）
-- `archive/README.md`
+[历史实验及审计依据](archive/README.md)仅供复核既有结论。
