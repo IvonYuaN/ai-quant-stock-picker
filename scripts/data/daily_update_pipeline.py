@@ -57,6 +57,14 @@ MIN_COVERAGE_ROWS = 4500
 TX_WORKERS = 4
 # 腾讯单日失败率超过这个比例就认为通道不可用，转 baostock。
 TX_FAIL_RATIO_ABORT = 0.35
+# 🔴 通道超时（秒）。任一取数通道挂死都不能拖住整轮日更：原来 `_run` 没有超时，
+# 连接不返回时整轮永远停在这一步，cron 也不会给出任何失败信号。
+#  腾讯：全市场一轮实测约 44 秒，30 分钟是宽松上限；
+#  baostock：串行 ~2.2 task/s，补 5000 个缺口约 38 分钟 ⇒ 60 分钟。
+TX_TIMEOUT_SECONDS = 1800
+BS_TIMEOUT_SECONDS = 3600
+# 失败时回显的输出尾部行数：只给「为什么失败」的线索，不刷屏。
+ERROR_TAIL_LINES = 5
 # 🔴 收盘 + 数据落地的保守时点（北京）。早于这个钟点就**不把今天当目标日**：
 # 盘中拉当天行情只会拿到空数据（或半截价），然后被覆盖率闸门判失败，
 # 白白跑 30 分钟 baostock 串行兜底，还会把盘中价当收盘价写进库。
@@ -109,21 +117,49 @@ def _count_rows(db: str, trade_date: str) -> int:
     return int(row[0]) if row else 0
 
 
-def _run(cmd: list[str]) -> tuple[int, str]:
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+def _run(cmd: list[str], timeout: int | None = None) -> tuple[int, str]:
+    """跑外部脚本并合并 stdout/stderr。
+
+    🔴 必须带超时：取数通道可能挂死（连接不返回），没有超时的话整轮日更会
+    永远停在这一步 —— cron 既不失败也不产出任何线索，等于静默停摆。
+    """
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        partial = (exc.stdout or "") + (exc.stderr or "")
+        if isinstance(partial, bytes):
+            partial = partial.decode("utf-8", errors="replace")
+        tail = "\n".join(partial.splitlines()[-ERROR_TAIL_LINES:])
+        detail = "[TIMEOUT] 命令超过 %ss 未结束" % timeout
+        return 124, ("\n".join([p for p in (tail, detail) if p])).strip()
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
+def _tail(text: str) -> str:
+    """取输出尾部若干行，用于「为什么失败」的线索（不刷屏）。"""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return "（无输出）"
+    return " | ".join(lines[-ERROR_TAIL_LINES:])[:600]
+
+
 def _tx_backfill(db: str, day: str, scripts_dir: Path) -> tuple[int, int]:
-    """腾讯通道补单日，返回 (written, failed)。"""
+    """腾讯通道补单日，返回 (written, failed)。
+
+    🔴 通道失败必须**说出原因**。旧版把子进程输出整段丢掉，日志只剩
+    `written=0 failed=-1` —— 2026-12-04 / 12-08 两次事故里「真正原因
+    （HTTP 501 / 兜底脚本路径错）只藏在一行 warn 里」，排查只能靠猜。
+    """
     script = scripts_dir / "backfill_from_tencent.py"
     if not script.exists():
+        print("[tx-error] 缺少腾讯通道脚本: %s" % script, flush=True)
         return 0, -1
     code, out = _run([
         sys.executable, str(script), db,
         "--start", day, "--target", day, "--workers", str(TX_WORKERS),
-    ])
+    ], timeout=TX_TIMEOUT_SECONDS)
     if code != 0:
+        print("[tx-error] 腾讯通道失败（exit=%d）：%s" % (code, _tail(out)), flush=True)
         return 0, -1
     written = failed = 0
     for line in out.splitlines():
@@ -155,10 +191,14 @@ def _bs_gap_fill(db: str, days: Iterable[str], anchor: str, scripts_dir: Path) -
         tried = "、".join(str(p) for p in candidates)
         print(f"[warn] 找不到 baostock 兜底脚本，跳过（已尝试: {tried}）", flush=True)
         return
-    _run([
+    code, out = _run([
         sys.executable, str(script), db,
         "--dates", ",".join(days), "--anchor", anchor, "--sleep", "0.25",
-    ])
+    ], timeout=BS_TIMEOUT_SECONDS)
+    if code != 0:
+        # 兜底失败必须说原因：否则只剩一句「覆盖率不足」，排查又要靠猜。
+        print("[bs-error] baostock 兜底失败（exit=%d）：%s"
+              % (code, _tail(out)), flush=True)
 
 
 def _market_data_ready(now) -> bool:
@@ -240,9 +280,15 @@ def main(argv: list[str] | None = None) -> int:
 
         if not args.skip_tx:
             written, failed = _tx_backfill(db, day, scripts_dir)
-            total = written + failed
-            ratio = (failed / total) if total > 0 else 1.0
-            print(f"[tx] written={written} failed={failed} fail_ratio={ratio:.2f}", flush=True)
+            if failed < 0:
+                # failed=-1 = 通道整体失败（脚本缺失 / 非零退出 / 超时），
+                # 原因已由 [tx-error] 打印，这里只标明「这一轮没补到数据」。
+                print("[tx] 通道整体失败，本轮未补到任何行", flush=True)
+            else:
+                total = written + failed
+                ratio = (failed / total) if total > 0 else 1.0
+                print(f"[tx] written={written} failed={failed} "
+                      f"fail_ratio={ratio:.2f}", flush=True)
 
         rows_after_tx = _count_rows(db, day)
         anchor = _db_max_date(db) or day.replace("-", "")

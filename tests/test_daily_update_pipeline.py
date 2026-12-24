@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 
@@ -317,3 +319,116 @@ def test_bs_gap_fill_prefers_scripts_dir_when_both_exist(tmp_path) -> None:
 
     assert preferred.exists(), "应优先用 scripts_dir 里的那份"
     assert not fallback.exists(), "不该回退到 research/"
+
+
+# ---------------------------------------------------------------------------
+# C 线：日更源失败必须说得出原因（旧版把子进程输出整段丢掉）
+# ---------------------------------------------------------------------------
+
+
+def _fake_channel(path: Path, body: str, exit_code: int) -> Path:
+    path.write_text(
+        "import sys\n"
+        f"print({body!r})\n"
+        f"sys.exit({exit_code})\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_tx_channel_failure_surfaces_reason(tmp_path, capsys):
+    """🔴 腾讯通道失败时，日志里必须能看到真实原因（如 HTTP 501）。
+
+    旧版只打 `written=0 failed=-1`，子进程输出被整段丢掉 —— 12-04 / 12-08
+    两次事故里「真正原因只藏在一行 warn 里」，排查只能靠猜。
+    """
+    from scripts.data.daily_update_pipeline import _tx_backfill
+
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir()
+    _fake_channel(scripts_dir / "backfill_from_tencent.py",
+                  "HTTP 501 from qt.gtimg.cn", 1)
+
+    written, failed = _tx_backfill(str(tmp_path / "t.db"), "2026-12-24", scripts_dir)
+    out = capsys.readouterr().out
+
+    assert written == 0 and failed == -1
+    assert "[tx-error]" in out
+    assert "501" in out, "失败原因必须出现在日志里"
+
+
+def test_tx_missing_script_is_reported(tmp_path, capsys):
+    """通道脚本缺失也要说清楚是哪条路径缺了。"""
+    from scripts.data.daily_update_pipeline import _tx_backfill
+
+    scripts_dir = tmp_path / "empty"
+    scripts_dir.mkdir()
+    _tx_backfill(str(tmp_path / "t.db"), "2026-12-24", scripts_dir)
+    out = capsys.readouterr().out
+
+    assert "[tx-error]" in out
+    assert "backfill_from_tencent.py" in out
+
+
+def test_bs_gap_fill_reports_failure_reason(tmp_path, capsys):
+    """baostock 兜底失败必须回显原因，不能只剩「覆盖率不足」。"""
+    from scripts.data.daily_update_pipeline import _bs_gap_fill
+
+    root = tmp_path / "repo"
+    scripts_data = root / "scripts" / "data"
+    scripts_data.mkdir(parents=True)
+    _fake_channel(scripts_data / "backfill_mid_gaps_bs.py",
+                  "connection reset by peer", 2)
+
+    _bs_gap_fill("db.sqlite", ["2026-12-08"], "2026-12-04", scripts_data)
+    out = capsys.readouterr().out
+
+    assert "[bs-error]" in out
+    assert "connection reset" in out
+
+
+def test_run_reports_timeout_instead_of_hanging(tmp_path):
+    """🔴 通道挂死必须有超时墙：不能整轮日更永远停在这一步。"""
+    from scripts.data.daily_update_pipeline import _run
+
+    code, out = _run([sys.executable, "-c", "import time; time.sleep(30)"], timeout=1)
+    assert code == 124
+    assert "TIMEOUT" in out
+
+
+def test_run_passes_through_exit_code_and_output(tmp_path):
+    from scripts.data.daily_update_pipeline import _run
+
+    code, out = _run([sys.executable, "-c", "print('hello')"])
+    assert code == 0
+    assert "hello" in out
+
+
+def test_channels_are_invoked_with_timeout_wall(tmp_path, monkeypatch):
+    """🔴 两个取数通道都必须带超时：挂死的通道不能拖住整轮日更。
+
+    只测 `_run` 自身的超时不够 —— 变异掉**调用处**的 timeout 时，
+    那样的测试会全绿而线上仍然可能整轮挂死。
+    """
+    import scripts.data.daily_update_pipeline as pipeline
+
+    seen: list[int | None] = []
+
+    def fake_run(cmd, timeout=None):
+        seen.append(timeout)
+        return 0, "[done] written=1 failed=0"
+
+    monkeypatch.setattr(pipeline, "_run", fake_run)
+
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir()
+    (scripts_dir / "backfill_from_tencent.py").write_text(
+        "print('[done] written=1 failed=0')", encoding="utf-8")
+    pipeline._tx_backfill(str(tmp_path / "t.db"), "2026-12-24", scripts_dir)
+    assert seen and seen[-1] == pipeline.TX_TIMEOUT_SECONDS
+
+    bs_dir = tmp_path / "bs"
+    bs_dir.mkdir()
+    (bs_dir / "backfill_mid_gaps_bs.py").write_text("print('ok')", encoding="utf-8")
+    pipeline._bs_gap_fill("db.sqlite", ["2026-12-08"], "2026-12-04", bs_dir)
+    assert seen[-1] == pipeline.BS_TIMEOUT_SECONDS
