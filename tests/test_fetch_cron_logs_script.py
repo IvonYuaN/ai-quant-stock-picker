@@ -40,6 +40,9 @@ case "$last" in
         *"/${miss}'"*) exit 1 ;;
       esac
     done
+    if [ -n "${FAKE_MTIME:-}" ]; then
+      printf '__AQSP_MTIME__=%s\n' "${FAKE_MTIME}"
+    fi
     echo "line1 for ${last##*/}"
     echo "line2"
     exit 0
@@ -60,12 +63,13 @@ def _setup(tmp_path: Path, *, ssh_fail: str = "0", missing: str = "") -> tuple[P
 
 
 def _run(tmp_path: Path, bin_dir: Path, dest: Path, *, missing: str = "",
-         ssh_fail: str = "0") -> subprocess.CompletedProcess:
+         ssh_fail: str = "0", mtime: str = "") -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
     env["DEST_DIR"] = str(dest)
     env["FAKE_SSH_FAIL"] = ssh_fail
     env["FAKE_MISSING"] = missing
+    env["FAKE_MTIME"] = mtime
     return subprocess.run(
         ["bash", str(SCRIPT)],
         capture_output=True, text=True, env=env, timeout=60,
@@ -120,3 +124,70 @@ def test_no_tmp_files_left_behind(tmp_path):
     bin_dir, dest = _setup(tmp_path)
     _run(tmp_path, bin_dir, dest, missing="ic_diagnosis_cron.log")
     assert not list(dest.glob("*.tmp")), "失败的分支必须清掉 .tmp，否则下次 mv 会覆盖"
+
+
+# ---------------------------------------------------------------------------
+# C 线隔离回放：回流不能把旧成功刷成健康（#737–739 回放暴露的两处失明）
+# ---------------------------------------------------------------------------
+
+
+def _state(dest: Path, name: str) -> dict:
+    import json
+
+    return json.loads((dest / ".fetch_state" / (name + ".json")).read_text(encoding="utf-8"))
+
+
+def test_local_copy_mtime_matches_remote_not_pull_time(tmp_path):
+    """🔴 远端 100 小时未更新时，prod 今天拉取不得把 mtime 刷成今天。
+
+    否则 `check_cron_failures.py` 永远 age=0.0h，`stale` 判定完全失明。
+    """
+    bin_dir, dest = _setup(tmp_path)
+    old_epoch = "1700000000"  # 2023-11-14，远早于现在
+    r = _run(tmp_path, bin_dir, dest, mtime=old_epoch)
+    assert r.returncode == 0, r.stderr
+    p = dest / "exclusion_sleeve_h10.log"
+    assert abs(p.stat().st_mtime - int(old_epoch)) <= 1, "mtime 应等于远端写入时间"
+    assert "__AQSP_MTIME__" not in p.read_text(encoding="utf-8"), "控制行不得混入日志正文"
+    st = _state(dest, "exclusion_sleeve_h10.log")
+    assert st["ok"] is True
+    assert st["remote_mtime"] == int(old_epoch)
+
+
+def test_single_log_fetch_failure_marks_that_log_only(tmp_path):
+    """单个日志回流中断：其余照常拉，但失败的那个必须写 ok=false。"""
+    bin_dir, dest = _setup(tmp_path)
+    r = _run(tmp_path, bin_dir, dest, missing="exclusion_sleeve_h10.log", mtime="1700000000")
+    assert r.returncode == 0, r.stderr
+    assert _state(dest, "exclusion_sleeve_h10.log")["ok"] is False
+    assert _state(dest, "exclusion_sleeve_h10.log")["reason"] == "ssh tail failed"
+    assert _state(dest, "exclusion_sleeve_h10_high.log")["ok"] is True
+    assert not (dest / "exclusion_sleeve_h10.log").exists()
+
+
+def test_unreachable_runner_marks_all_states_failed(tmp_path):
+    """连不上 runner 时保留旧日志副本，但所有回流状态必须置 ok=false。"""
+    bin_dir, dest = _setup(tmp_path)
+    dest.mkdir(parents=True, exist_ok=True)
+    keep = dest / "exclusion_sleeve_h10.log"
+    keep.write_text("OLD CONTENT\n", encoding="utf-8")
+    r = _run(tmp_path, bin_dir, dest, ssh_fail="1")
+    assert r.returncode == 1
+    assert keep.read_text(encoding="utf-8") == "OLD CONTENT\n"
+    for name in [
+        "data_update_3y_cron.log", "ic_diagnosis_cron.log", "exclusion_sleeve.log",
+        "exclusion_sleeve_h10.log", "exclusion_sleeve_h10_high.log",
+        "exclusion_sleeve_h10_h20.log", "exclusion_sleeve_h10_h30.log",
+        "exclusion_sleeve_h10_low.log",
+    ]:
+        assert _state(dest, name)["ok"] is False, name
+
+
+def test_recovery_clears_failed_fetch_state(tmp_path):
+    """回流恢复后状态回到 ok=true，旧失败状态不得残留。"""
+    bin_dir, dest = _setup(tmp_path)
+    _run(tmp_path, bin_dir, dest, missing="exclusion_sleeve_h10.log")
+    assert _state(dest, "exclusion_sleeve_h10.log")["ok"] is False
+    r = _run(tmp_path, bin_dir, dest)
+    assert r.returncode == 0, r.stderr
+    assert _state(dest, "exclusion_sleeve_h10.log")["ok"] is True
