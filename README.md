@@ -102,7 +102,7 @@ python -m aqsp.cli pit --kind disclosure_dates --symbols 600519,300750 --start 2
 
 ## 仓库入口
 
-- `docs/README.md`: 当前有效文档入口；阶段性试验和过程记录已经移到 `docs/archive/`
+- `docs/README.md`: 当前有效文档入口
 - `tests/README.md`: 测试分层说明，方便定位该跑哪一组回归
 - `scripts/README.md`: 脚本边界说明，避免把临时采集工具误接入主链路
 

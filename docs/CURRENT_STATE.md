@@ -1,6 +1,6 @@
 # AQSP 项目现状
 
-2026-12-24 核对。下表记录运行版本和验收缺口。历史排查过程移至[故障与修复记录](archive/process/state-through-20261210.md)。
+2026-12-24 核对。下表记录运行版本和验收缺口。
 
 ## 1. 定位与硬红线
 
@@ -34,7 +34,7 @@
 ## 4. 数据面（`src/aqsp/data/`）
 
 - **行情多源**：`source_factory` = mootdx / 腾讯 / 新浪 / akshare / baostock / efinance / sqlite_db / tdx_vipdoc。
-  12 月初排障时 baostock 不可用，腾讯历史行情入口也曾失败。回退实现与当日快照补数限制见[历史记录](archive/process/state-through-20261210.md)。当前可用性以每轮实际取数结果为准。
+  12 月初排障时 baostock 不可用，腾讯历史行情入口也曾失败。当日快照只能补对应交易日。当前可用性以每轮实际取数结果为准。
 - **事件 / 风险面**（已实现取数 + 测试 + `scripts/fetch_*.py`）：
   - `longhubang.py` 龙虎榜 · `lockup.py` 限售解禁 · `cls_news.py` 财联社快讯 · `concept_board.py` 东财 slist 概念板块 · `dividend_plan.py` 分红送转 · `earnings_forecast.py` 业绩预告 · `suspend_resume.py` 停复牌。
   - **消费方**：`aqsp.features.event_calendar.EventCalendar.from_cache()` **只读** `$AQSP_RUNTIME_DATA_ROOT/pit_cache/*.csv`（`lockup.csv` / `longhubang.csv`，与各 Source 的 `_default_cache_path()` 同规则，不联网）；`strategies/event_driven.py` 经它取真实事件（默认 `enabled=False`）。
@@ -73,7 +73,7 @@
 
 - **现状**：能力已完整 —— `strategies/event_driven.py` + `features/event_calendar.py`，事件数据由 `bt_task.sh event-data` 盘前刷入 `$AQSP_RUNTIME_DATA_ROOT/pit_cache/`（PR #183/#184/#185/#186，2026-09-23）。但 `StrategyConfig(enabled=False)`，且**不在 `config/strategy_sources.yaml` 策略来源清单**。
 - **决策（2026-09-23）：暂不启用，保持 `enabled=False`。**
-  - 依据：宪法红线（`strategies/__init__.py:69`、`event_driven.py:146` 均注明）——**未经 walk-forward 双门验证不上线**。T3 双窗口门禁验证已于 2026-09-24 结案（**不成立**，见历史记录 §7），该路线关闭。
+  - 依据：宪法红线（`strategies/__init__.py:69`、`event_driven.py:146` 均注明）——**未经 walk-forward 双门验证不上线**。T3 双窗口门禁验证已于 2026-09-24 结案（**不成立**，见 #194），该路线关闭。
   - 事件面已通过 `GET /api/events` + 个股研究页「事件面」区块（PR #187）向用户展示；**数据有价值 ≠ 打分已验证**。
 - **启用前置条件（全部满足后才开，缺一不可）**：
   1. 换一个因子族候选并通过双窗口门禁且结果可复核（原 T3 方案 A 已判否）；
@@ -103,9 +103,7 @@
 ⚠️ 写测试夹具时**量级必须真实**：`净额: 100.0`（=100 亿写成 100）、`"1.25e8"`（=1.25 亿亿）
 这类夹具会让「单位错了」在测试里完全看不出来（`#652` 顺手修了两处）。
 
-旧路径、断链、数据缺失和展示问题按编号查[历史记录](archive/process/state-through-20261210.md)。复查时以当前调用链和可复现用例为准。
-
 ## 9. 给后续 agent 的两条硬规则
 
 1. **吸收任何外部仓库前**，先读 `docs/research/repo_radar.md` + 对应 `*_absorption_*.md`，并核查 AQSP 是否**已实现**该能力（技能 `aqsp-external-repo-intake`）。
-2. **别新建重复的阶段文档**；更新本文或对应 Active 文档。历史材料下沉 `docs/archive/`。
+2. **别新建重复的阶段文档**；更新本文或对应 Active 文档。失效说明直接删除，过程查 Git 和 PR。仅保留仍需引用且无法从现行材料还原的研究证据。
