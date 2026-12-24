@@ -144,14 +144,24 @@ def test_variant_refresh_rejects_runtime_import_failure() -> None:
     assert "交易日检查失败，拒绝把运行错误当成非交易日" in script
 
 
-def test_variant_refresh_does_not_accept_stale_same_day_artifact() -> None:
+def test_variant_refresh_validates_contract_against_artifact_end_date() -> None:
+    """契约校验用产物自己的 end_date，不能拿「今天」当截止日。
+
+    产物 end 取自库里最新交易日，21:00 后库里还没当天数据或次日/周末补跑时
+    `$(date +%F)` 必然错配，把合格产物整轮判失败（#693 续修）。
+    """
     script = (Path(__file__).parents[1] / "scripts" / "variant_refresh.sh").read_text(
         encoding="utf-8"
     )
 
     assert 'status.get("status") == "completed"' in script
     assert "if refresh_published &&" in script
-    assert '"$OUTPUT_PATH" --expected-end "$(date +%F)"' in script
+    assert '"$OUTPUT_PATH" --expected-end "$artifact_end"' in script
+    executable = [
+        line for line in script.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert not any('--expected-end "$(date' in line for line in executable)
 
 
 def test_variant_refresh_records_failure_status_before_refreshing_snapshot() -> None:
@@ -176,14 +186,14 @@ def test_variant_refresh_records_failure_status_before_refreshing_snapshot() -> 
     assert '"$(date +%F)"' in failure_block.split("refresh_home_snapshot")[0]
 
 
-def test_variant_refresh_uses_shorter_profile_batches_within_single_run() -> None:
-    """高负载窗口把 24 个变体拆成 6 段，避免单段超时后整轮失去进度。"""
+def test_variant_refresh_uses_budget_fitting_profile_batches_within_single_run() -> None:
+    """默认 6 profile × 4 段凑够 24 变体，且总预算装得下 4 段（#693 续修）。"""
     script = (Path(__file__).parents[1] / "scripts" / "variant_refresh.sh").read_text(
         encoding="utf-8"
     )
 
-    assert 'PROFILE_BATCH_SIZE="${AQSP_VARIANT_PROFILE_BATCH_SIZE:-4}"' in script
-    assert 'MAX_STAGE_BATCHES="${AQSP_VARIANT_MAX_STAGE_BATCHES:-6}"' in script
+    assert 'PROFILE_BATCH_SIZE="${AQSP_VARIANT_PROFILE_BATCH_SIZE:-6}"' in script
+    assert 'MAX_STAGE_BATCHES="${AQSP_VARIANT_MAX_STAGE_BATCHES:-4}"' in script
     assert '"$MAX_STAGE_BATCHES" -gt 6' in script
 
 
