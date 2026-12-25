@@ -169,6 +169,7 @@ class BaostockSource(DataSource):
             for year in range(start_year, end_year + 1):
                 for quarter in range(1, 5):
                     self._throttle()
+                    quarter_rows: list[dict] = []
                     try:
                         rs = bs.query_profit_data(
                             code=bs_code, year=year, quarter=quarter
@@ -176,7 +177,9 @@ class BaostockSource(DataSource):
                         while (rs.error_code == "0") and rs.next():
                             row = rs.get_row_data()
                             if row:
-                                rows.append(dict(zip(rs.fields, row)))
+                                quarter_rows.append(dict(zip(rs.fields, row)))
+                        if rs.error_code != "0":
+                            quarter_rows = []
                     except Exception as exc:
                         # 单季度财务缺失属常见情况，用 debug 级避免刷屏
                         _logger.debug(
@@ -187,6 +190,7 @@ class BaostockSource(DataSource):
                             exc,
                         )
                         continue
+                    rows.extend(quarter_rows)
             if rows:
                 df = pd.DataFrame(rows)
                 df["symbol"] = symbol
@@ -233,6 +237,10 @@ class BaostockSource(DataSource):
                 rows = []
                 while (rs.error_code == "0") and rs.next():
                     rows.append(rs.get_row_data())
+                if rs.error_code != "0":
+                    raise ConnectionError(
+                        f"baostock mid-stream error: {rs.error_code}"
+                    )
                 if not rows:
                     return None
                 df = pd.DataFrame(rows, columns=rs.fields)
@@ -266,6 +274,8 @@ class BaostockSource(DataSource):
             rows = []
             while (rs.error_code == "0") and rs.next():
                 rows.append(rs.get_row_data())
+            if rs.error_code != "0":
+                raise ConnectionError(f"baostock mid-stream error: {rs.error_code}")
             if not rows:
                 return None
             df = pd.DataFrame(rows, columns=rs.fields)
@@ -294,6 +304,8 @@ class BaostockSource(DataSource):
             rows = []
             while (rs.error_code == "0") and rs.next():
                 rows.append(rs.get_row_data())
+            if rs.error_code != "0":
+                raise ConnectionError(f"baostock mid-stream error: {rs.error_code}")
             if not rows:
                 return None
             row = rows[-1]
@@ -327,6 +339,8 @@ class BaostockSource(DataSource):
                 rows = []
                 while (rs.error_code == "0") and rs.next():
                     rows.append(rs.get_row_data())
+                if rs.error_code != "0":
+                    raise ConnectionError(f"baostock mid-stream error: {rs.error_code}")
                 if not rows:
                     return None
                 df = pd.DataFrame(rows, columns=rs.fields)
