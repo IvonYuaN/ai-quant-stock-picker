@@ -1147,6 +1147,29 @@ def _check_trading_calendar_coverage(root: Path, today: date) -> ReadinessFindin
         date(2026, 10, 5),
         date(2026, 10, 6),
         date(2026, 10, 7),
+        # 2027 窗口（国办发明电〔2026〕10号 + 上证函〔2026〕4229号，2026-12-25 照抄）。
+        # 春节全窗口 9 天（02-05~02-13）同 2026 惯例逐日登记，防幽灵交易日。
+        date(2027, 1, 1),
+        date(2027, 2, 5),
+        date(2027, 2, 6),
+        date(2027, 2, 7),
+        date(2027, 2, 8),
+        date(2027, 2, 9),
+        date(2027, 2, 10),
+        date(2027, 2, 11),
+        date(2027, 2, 12),
+        date(2027, 2, 13),
+        date(2027, 4, 5),
+        date(2027, 5, 3),
+        date(2027, 5, 4),
+        date(2027, 5, 5),
+        date(2027, 6, 9),
+        date(2027, 9, 15),
+        date(2027, 10, 1),
+        date(2027, 10, 4),
+        date(2027, 10, 5),
+        date(2027, 10, 6),
+        date(2027, 10, 7),
     }
     critical_missing = sorted(
         holiday.isoformat()
