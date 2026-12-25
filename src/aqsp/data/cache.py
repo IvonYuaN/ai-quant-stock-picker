@@ -206,6 +206,7 @@ class DataCache:
                 )
                 """
             )
+            self._migrate_financials_pk(conn)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS financials (
@@ -219,7 +220,7 @@ class DataCache:
                     totalShare REAL,
                     source TEXT,
                     fetched_at TEXT,
-                    PRIMARY KEY (symbol, pubDate)
+                    PRIMARY KEY (symbol, pubDate, statDate)
                 )
                 """
             )
@@ -346,6 +347,179 @@ class DataCache:
             """
         )
         conn.execute("DROP TABLE index_ohlcv_legacy")
+
+    def _migrate_financials_pk(self, conn: sqlite3.Connection) -> None:
+        """Migrate financials from 2-col PK (symbol, pubDate) to 3-col PK (symbol, pubDate, statDate).
+
+        Strict validation: exact column set, no extra indexes (excluding autoindex),
+        no triggers, no views, no foreign key references. Uses strict INSERT
+        (not OR IGNORE) and verifies row count before dropping legacy table.
+        Empty statDate (NULL) normalized to empty string. Atomic via savepoint;
+        on failure rolls back preserving original table and rows.
+        """
+        table = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='financials'"
+        ).fetchone()
+        if table is None:
+            return
+
+        info = conn.execute("PRAGMA table_info(financials)").fetchall()
+        columns = {str(row[1]) for row in info}
+        pk_columns = [
+            str(row[1])
+            for row in sorted(info, key=lambda row: int(row[5]))
+            if row[5]
+        ]
+
+        # Already migrated
+        if pk_columns == ["symbol", "pubDate", "statDate"]:
+            return
+
+        # Only migrate from known 2-col PK
+        if pk_columns != ["symbol", "pubDate"]:
+            raise RuntimeError(
+                f"financials has unexpected PK {pk_columns}, cannot migrate"
+            )
+
+        # Strict column set: no extra, no missing
+        expected = {
+            "symbol", "pubDate", "statDate", "roeAvg", "npMargin",
+            "gpMargin", "epsTTM", "totalShare", "source", "fetched_at",
+        }
+        if columns != expected:
+            missing = expected - columns
+            extra = columns - expected
+            raise RuntimeError(
+                f"financials columns mismatch: missing={missing}, extra={extra}, "
+                f"cannot safely migrate"
+            )
+
+        # Use PRAGMA index_list: reject any non-pk index (incl. UNIQUE autoindex)
+        index_rows = conn.execute("PRAGMA index_list(financials)").fetchall()
+        # rows: (seq, name, unique, origin, partial); origin='pk' for PK autoindex
+        non_pk = [row[1] for row in index_rows if row[3] != "pk"]
+        if non_pk:
+            raise RuntimeError(
+                f"financials has non-pk indexes {non_pk}, cannot safely migrate"
+            )
+
+        # Use PRAGMA foreign_key_list: check outgoing FKs on financials
+        fk_out = conn.execute("PRAGMA foreign_key_list(financials)").fetchall()
+        if fk_out:
+            raise RuntimeError(
+                f"financials has outgoing FKs {fk_out}, cannot safely migrate"
+            )
+
+        # Check all tables for incoming FKs referencing financials (case-insensitive)
+        all_tables = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+        for (tbl,) in all_tables:
+            if tbl == "financials":
+                continue
+            # Use parameterized pragma table-valued function to avoid syntax errors
+            # with table names containing spaces or quotes
+            fk_in = conn.execute(
+                "SELECT * FROM pragma_foreign_key_list(?)", (tbl,)
+            ).fetchall()
+            for fk in fk_in:
+                if fk[2].lower() == "financials":
+                    raise RuntimeError(
+                        f"table {tbl} has FK referencing financials, "
+                        f"cannot safely migrate"
+                    )
+
+        # Reject triggers on financials itself
+        triggers = conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='trigger' AND tbl_name='financials'"
+        ).fetchall()
+        if triggers:
+            raise RuntimeError(
+                f"financials has {len(triggers)} triggers, cannot safely migrate"
+            )
+
+        # Reject triggers on OTHER tables that reference financials (case-insensitive)
+        for (tbl,) in all_tables:
+            if tbl == "financials":
+                continue
+            other_triggers = conn.execute(
+                "SELECT name, sql FROM sqlite_master "
+                "WHERE type='trigger' AND tbl_name=?",
+                (tbl,),
+            ).fetchall()
+            for (tname, tsql) in other_triggers:
+                if tsql and "financials" in tsql.lower():
+                    raise RuntimeError(
+                        f"trigger {tname} on {tbl} references financials, "
+                        f"cannot safely migrate"
+                    )
+
+        # Reject views referencing financials
+        views = conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='view' AND sql LIKE '%financials%'"
+        ).fetchall()
+        if views:
+            raise RuntimeError(
+                f"financials referenced by {len(views)} views, cannot safely migrate"
+            )
+
+        # Count rows before migration
+        legacy_count = conn.execute(
+            "SELECT COUNT(*) FROM financials"
+        ).fetchone()[0]
+
+        # Atomic migration via savepoint
+        conn.execute("SAVEPOINT migrate_financials")
+        try:
+            conn.execute("ALTER TABLE financials RENAME TO financials_legacy")
+            conn.execute(
+                """
+                CREATE TABLE financials (
+                    symbol TEXT NOT NULL,
+                    pubDate TEXT NOT NULL,
+                    statDate TEXT,
+                    roeAvg REAL,
+                    npMargin REAL,
+                    gpMargin REAL,
+                    epsTTM REAL,
+                    totalShare REAL,
+                    source TEXT,
+                    fetched_at TEXT,
+                    PRIMARY KEY (symbol, pubDate, statDate)
+                )
+                """
+            )
+            # Strict INSERT (not OR IGNORE) — any failure raises
+            conn.execute(
+                """
+                INSERT INTO financials (
+                    symbol, pubDate, statDate, roeAvg, npMargin, gpMargin,
+                    epsTTM, totalShare, source, fetched_at
+                )
+                SELECT
+                    symbol, pubDate, COALESCE(statDate, ''),
+                    roeAvg, npMargin, gpMargin, epsTTM, totalShare,
+                    source, fetched_at
+                FROM financials_legacy
+                """
+            )
+            # Verify row count before dropping legacy
+            new_count = conn.execute(
+                "SELECT COUNT(*) FROM financials"
+            ).fetchone()[0]
+            if new_count != legacy_count:
+                raise RuntimeError(
+                    f"row count mismatch: legacy={legacy_count}, "
+                    f"new={new_count}, aborting migration"
+                )
+            conn.execute("DROP TABLE financials_legacy")
+            conn.execute("RELEASE migrate_financials")
+        except Exception:
+            conn.execute("ROLLBACK TO migrate_financials")
+            conn.execute("RELEASE migrate_financials")
+            raise
 
     @staticmethod
     def _records_for_insert(
