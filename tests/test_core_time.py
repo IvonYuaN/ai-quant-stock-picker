@@ -152,6 +152,78 @@ def test_is_trading_day_2026_spring_festival_window_matches_exchange_notice():
     assert get_previous_trading_day(date(2026, 2, 24)) == date(2026, 2, 13)
 
 
+def test_is_trading_day_2027_national_day_window_matches_exchange_notice():
+    """2027 元旦/国庆窗口必须与交易所公告逐日一致（issue #314）。
+
+    依据：国务院办公厅《关于2027年部分节假日安排的通知》
+    （国办发明电〔2026〕10号，2026-11-05）原文：
+      「元旦：1月1日（周五）至3日（周日）放假，共3天。」
+      「国庆节：10月1日（周五）至7日（周四）放假调休，共7天。
+        9月26日（周日）、10月9日（周六）上班。」
+    上交所《关于2027年部分节假日休市安排的通知》（上证函〔2026〕4229号，
+    2026-12-23）原文：
+      「元旦：1月1日（星期五）至1月3日（星期日）休市，1月4日（星期一）起照常开市。」
+      「国庆节：10月1日（星期五）至10月7日（星期四）休市，
+        10月8日（星期五）起照常开市。另外，9月26日（星期日）、
+        10月9日（星期六）为周末休市。」
+
+    ⚠️ 调休上班日（1/31、2/14、5/8、9/26、10/9）一律落在周末，
+    交易所周末一律休市 ⇒ 不是交易日（makeup_workdays 已废除，#313）。
+    """
+    # 元旦：01-01(五)–01-03(日) 休市，01-04(一) 照常开市
+    assert not is_trading_day(date(2027, 1, 1))
+    assert not is_trading_day(date(2027, 1, 2))  # 周六（窗口内）
+    assert not is_trading_day(date(2027, 1, 3))  # 周日（窗口内）
+    assert is_trading_day(date(2027, 1, 4))
+
+    # 国庆：10-01(五)–10-07(四) 休市
+    for day in (1, 2, 3, 4, 5, 6, 7):
+        assert not is_trading_day(date(2027, 10, day)), f"2027-10-{day:02d} 应休市"
+
+    # 🔴 公告明写「10月8日（星期五）起照常开市」
+    assert is_trading_day(date(2027, 10, 8)), (
+        "2027-10-08 是交易日（交易所公告「照常开市」）；"
+        "若判为休市，data-refresh 会静默跳过该日，永久缺失一根 K 线（issue #310 同类）"
+    )
+    assert not is_trading_day(date(2027, 10, 9))  # 周六（调休上班日）休市
+
+    # 链路：窗口边界不得错位
+    assert get_previous_trading_day(date(2027, 10, 9)) == date(2027, 10, 8)
+    assert get_next_trading_day(date(2027, 9, 30)) == date(2027, 10, 8)
+
+
+def test_is_trading_day_2027_spring_festival_window_matches_exchange_notice():
+    """2027 春节窗口必须与交易所公告逐日一致（issue #314）。
+
+    依据：国务院办公厅 国办发明电〔2026〕10号原文：
+      「春节：2月5日（农历除夕、周五）至13日（农历正月初八、周六）
+        放假调休，共9天。1月31日（周日）、2月14日（周日）上班。」
+    上交所 上证函〔2026〕4229号原文：
+      「春节：2月5日（星期五）至2月13日（星期六）休市，
+        2月15日（星期一）起照常开市。
+        另外，1月31日（星期日）、2月14日（星期日）为周末休市。」
+
+    ⚠️ 2027 春节除夕（02-05）即假期首日；02-13（周六）是窗口末日；
+    02-14（周日）是调休上班日但交易所周末休市 ⇒ 不是交易日。
+    """
+    # 春节全窗口 02-05 ~ 02-13 休市（含周五 02-05 除夕与周六 02-13）
+    for day in range(5, 14):
+        assert not is_trading_day(date(2027, 2, day)), f"2027-02-{day} 应休市"
+
+    # 调休上班日（周末）不是交易日
+    assert not is_trading_day(date(2027, 1, 31))
+    assert not is_trading_day(date(2027, 2, 14))
+
+    # 窗口两端照常开市
+    assert is_trading_day(date(2027, 2, 4))
+    assert is_trading_day(date(2027, 2, 15))
+
+    # 交易日链不得被周末调休拉偏
+    assert get_previous_trading_day(date(2027, 2, 8)) == date(2027, 2, 4)
+    assert get_next_trading_day(date(2027, 2, 4)) == date(2027, 2, 15)
+    assert get_previous_trading_day(date(2027, 2, 15)) == date(2027, 2, 4)
+
+
 def test_static_holiday_overrides_runtime_calendar_open_flag():
     from aqsp.data.trading_calendar import resolve_is_trading_day
 
