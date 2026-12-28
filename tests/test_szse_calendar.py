@@ -450,14 +450,15 @@ def test_as_frame_returns_none_for_reversed_range(tmp_path):
 
 
 def test_resolve_is_trading_day_uses_szse_calendar_for_unlisted_year(monkeypatch):
-    """2027 春节未写进静态名单时，运行时日历必须能把它判成休市。
+    """2028（静态名单未覆盖年）时，运行时日历必须能把它判成休市。
 
     这里直接注入 frame，等价于「缓存里已有该月的交易所口径」；离线读缓存
     的真实验证见 ``test_runtime_resolution_reads_szse_cache_without_network``。
+    （2027 已于 #757 写入静态名单，不再属「未覆盖」。）
     """
     frame = pd.DataFrame(
         {
-            "cal_date": ["2027-02-05", "2027-02-08", "2027-02-09"],
+            "cal_date": ["2028-02-02", "2028-02-03", "2028-02-04"],
             "is_open": [0, 0, 1],
         }
     )
@@ -469,8 +470,8 @@ def test_resolve_is_trading_day_uses_szse_calendar_for_unlisted_year(monkeypatch
         "aqsp.data.trading_calendar.load_optional_trade_calendar",
         lambda *args, **kwargs: None,
     )
-    assert resolve_is_trading_day(date(2027, 2, 8)) is False
-    assert resolve_is_trading_day(date(2027, 2, 9)) is True
+    assert resolve_is_trading_day(date(2028, 2, 3)) is False
+    assert resolve_is_trading_day(date(2028, 2, 4)) is True
 
 
 def test_static_holiday_list_still_overrides_runtime_calendar(monkeypatch):
@@ -536,9 +537,10 @@ def test_load_month_result_is_sorted_and_deduplicated(tmp_path):
 def test_static_calendar_covers_year_reads_holiday_years():
     from aqsp.data.trading_calendar import _static_calendar_covers_year
 
-    # 真实 config/trading_holidays.json 当前只含 2026 年
+    # 真实 config/trading_holidays.json 含 2026 与 2027（#757 起）
     assert _static_calendar_covers_year(date(2026, 6, 1)) is True
-    assert _static_calendar_covers_year(date(2027, 6, 1)) is False
+    assert _static_calendar_covers_year(date(2027, 6, 1)) is True
+    assert _static_calendar_covers_year(date(2028, 6, 1)) is False
 
 
 def test_szse_source_is_never_called_for_years_covered_by_static_calendar(monkeypatch):
@@ -572,7 +574,7 @@ def test_szse_source_is_called_for_years_missing_from_static_calendar(monkeypatc
         "aqsp.data.trading_calendar.load_optional_trade_calendar",
         lambda *args, **kwargs: None,
     )
-    resolve_is_trading_day(date(2027, 2, 9))
+    resolve_is_trading_day(date(2028, 2, 9))
     assert len(calls) == 1
     assert calls[0][1].get("allow_network") is False
 
@@ -609,17 +611,17 @@ def test_runtime_resolution_never_attempts_network_for_unlisted_year(monkeypatch
 def test_runtime_resolution_reads_szse_cache_without_network(tmp_path, monkeypatch):
     """离线路径必须真能吃到新鲜磁盘缓存（否则 SZSE 源在运行时是死代码）。"""
     now = szse_calendar.now_shanghai()
-    (tmp_path / "2027-02.json").write_text(
+    (tmp_path / "2028-02.json").write_text(
         json.dumps(
             {
-                "month": "2027-02",
+                "month": "2028-02",
                 "fetched_at": now.isoformat(timespec="seconds"),
                 "source": szse_calendar.SZSE_MONTH_LIST_URL,
-                # 交易所口径：春节 2/5–2/8 休市，2/9 开市
+                # 交易所口径示例：02-03/02-04 休市，02-07 开市
                 "days": {
-                    "2027-02-05": False,
-                    "2027-02-08": False,
-                    "2027-02-09": True,
+                    "2028-02-03": False,
+                    "2028-02-04": False,
+                    "2028-02-07": True,
                 },
             }
         ),
@@ -636,8 +638,8 @@ def test_runtime_resolution_reads_szse_cache_without_network(tmp_path, monkeypat
         lambda *args, **kwargs: None,
     )
 
-    assert resolve_is_trading_day(date(2027, 2, 8)) is False  # 缓存说休市
-    assert resolve_is_trading_day(date(2027, 2, 9)) is True  # 缓存说开市
+    assert resolve_is_trading_day(date(2028, 2, 4)) is False  # 缓存说休市
+    assert resolve_is_trading_day(date(2028, 2, 7)) is True  # 缓存说开市
 
 
 def test_runtime_resolution_falls_back_to_static_when_szse_cache_is_empty(monkeypatch):
@@ -651,7 +653,7 @@ def test_runtime_resolution_falls_back_to_static_when_szse_cache_is_empty(monkey
         "aqsp.data.trading_calendar.load_optional_trade_calendar",
         lambda *args, **kwargs: None,
     )
-    assert resolve_is_trading_day(date(2027, 2, 9)) is True  # 周二，静态口径开市
+    assert resolve_is_trading_day(date(2028, 2, 9)) is True  # 周三，静态口径开市
 
 
 def test_fetch_months_is_the_explicit_network_entry_point(tmp_path):
