@@ -478,6 +478,29 @@ def _explicit_runtime_symbols() -> list[str]:
         ]
 
 
+def _strategy_step_disabled_by_env() -> bool:
+    """#453：prod 小机上「策略运行」步（45 分钟全池回测）是晚间内存峰值来源之一。
+
+    `AQSP_SKIP_STRATEGY_STEP=1` 时该步变 no-op（日志留痕、步骤计 success，
+    下游步骤照常跑）；策略选股由 runner 侧链路承担，prod 只留展示产物。
+    默认关 —— 不设该变量时行为完全不变。启用属线上变更（deploy 侧开关）。
+    """
+    return os.getenv("AQSP_SKIP_STRATEGY_STEP", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _run_strategy_step(
+    config: PipelineConfig, logger: logging.Logger
+) -> dict[str, Any]:
+    """策略运行步：env 门控 no-op（#453）或正常执行。"""
+    if _strategy_step_disabled_by_env():
+        logger.warning(
+            "  策略运行步已跳过 (AQSP_SKIP_STRATEGY_STEP) —— 选股由 runner 侧承担，"
+            "prod 只留展示产物"
+        )
+        return {"skipped": True, "reason": "AQSP_SKIP_STRATEGY_STEP"}
+    return _step_run_strategy(config, logger)
+
+
 def _step_run_strategy(
     config: PipelineConfig, logger: logging.Logger
 ) -> dict[str, Any]:
@@ -1498,7 +1521,10 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
     pipeline_steps: list[tuple[str, Any]] = [
         ("数据更新", lambda: _step_update_data(config, logger)),
         ("排雷/事件数据预载", lambda: _step_refresh_risk_datasources(config, logger)),
-        ("策略运行", lambda: _step_run_strategy(config, logger)),
+        (
+            "策略运行",
+            lambda: _run_strategy_step(config, logger),
+        ),
         ("预测验证", lambda: _step_validate_predictions(config, logger)),
         ("虚拟盘同步", lambda: _step_sync_paper_trades(config, logger)),
         # 收评日报的「因子 IC 健康」段读 runner 诊断产物 ⇒ 必须放在收盘复盘之前拉取；

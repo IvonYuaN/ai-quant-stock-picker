@@ -3649,3 +3649,61 @@ def test_pipeline_includes_push_health_pull_before_closing_review() -> None:
     assert idx_review > idx_pull, "回流必须排在收盘复盘之前"
     assert 'env["DEST"] = str(data_root / "push_health.json")' in src, \
         "DEST 必须与 push_health_bridge.DEFAULT_PATH 同源（data/push_health.json）"
+
+
+# ---------------------------------------------------------------------------
+# #453：prod 小机内存峰值 —— 「策略运行」步 env 门控跳过
+# ---------------------------------------------------------------------------
+
+
+def test_strategy_step_runs_normally_when_env_unset(monkeypatch, tmp_path):
+    """默认（不设 AQSP_SKIP_STRATEGY_STEP）⇒ 正常执行策略步。"""
+    monkeypatch.delenv("AQSP_SKIP_STRATEGY_STEP", raising=False)
+    called = {"n": 0}
+
+    def _fake_step(config, logger):
+        called["n"] += 1
+        return {"exit_code": 0}
+
+    daily_pipeline = _load_daily_pipeline_module()
+    monkeypatch.setattr(daily_pipeline, "_step_run_strategy", _fake_step)
+    config = _pipeline_config(daily_pipeline, tmp_path)
+    result = daily_pipeline._run_strategy_step(config, logging.getLogger("test"))
+    assert called["n"] == 1
+    assert result.get("skipped") is not True
+
+
+@pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "Yes"])
+def test_strategy_step_skipped_when_env_truthy(monkeypatch, tmp_path, value):
+    """AQSP_SKIP_STRATEGY_STEP 真值 ⇒ 策略步 no-op，且不触碰 _step_run_strategy。"""
+    monkeypatch.setenv("AQSP_SKIP_STRATEGY_STEP", value)
+    called = {"n": 0}
+
+    def _boom(config, logger):  # noqa: ANN001
+        called["n"] += 1
+        raise AssertionError("env 开启时不得执行策略步")
+
+    daily_pipeline = _load_daily_pipeline_module()
+    monkeypatch.setattr(daily_pipeline, "_step_run_strategy", _boom)
+    config = _pipeline_config(daily_pipeline, tmp_path)
+    result = daily_pipeline._run_strategy_step(config, logging.getLogger("test"))
+    assert called["n"] == 0
+    assert result == {"skipped": True, "reason": "AQSP_SKIP_STRATEGY_STEP"}
+
+
+@pytest.mark.parametrize("value", ["", "0", "false", "no", "off"])
+def test_strategy_step_not_skipped_when_env_falsy(monkeypatch, tmp_path, value):
+    """AQSP_SKIP_STRATEGY_STEP 假值/未设 ⇒ 正常执行。"""
+    monkeypatch.setenv("AQSP_SKIP_STRATEGY_STEP", value)
+    called = {"n": 0}
+
+    def _fake_step(config, logger):
+        called["n"] += 1
+        return {"exit_code": 0}
+
+    daily_pipeline = _load_daily_pipeline_module()
+    monkeypatch.setattr(daily_pipeline, "_step_run_strategy", _fake_step)
+    config = _pipeline_config(daily_pipeline, tmp_path)
+    result = daily_pipeline._run_strategy_step(config, logging.getLogger("test"))
+    assert called["n"] == 1
+    assert "skipped" not in result
