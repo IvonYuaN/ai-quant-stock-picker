@@ -19,6 +19,10 @@ import emotion_history
 import market
 from aqsp.regime.emotion_cycle import EmotionSnapshot, assess
 
+# 导入期捕获原函数（autouse 夹具会 patch emotion_history_dir；解析测试
+# 需要真身，测完 monkeypatch 自动还原回夹具的替身）。
+_ORIG_emotion_history_dir = emotion_history.emotion_history_dir
+
 
 @pytest.fixture(autouse=True)
 def _isolated_dir(tmp_path, monkeypatch):
@@ -51,6 +55,41 @@ def _snapshot(**kw) -> EmotionSnapshot:
 
 def _assessment(snapshot: EmotionSnapshot) -> object:
     return assess(snapshot)  # 默认 config（config/emotion_model.yaml）
+
+
+# ---------------------------------------------------------------------------
+# 落点解析（issue #394：跨 release 持久是硬承诺）
+# ---------------------------------------------------------------------------
+
+
+def _with_real_dir(monkeypatch):
+    """临时换回真身解析函数（autouse 夹具的替身让位），测完自动还原。"""
+    monkeypatch.setattr(emotion_history, "emotion_history_dir", _ORIG_emotion_history_dir)
+
+
+def test_dir_explicit_env_wins(monkeypatch, tmp_path):
+    _with_real_dir(monkeypatch)
+    monkeypatch.setenv("AQSP_EMOTION_HISTORY_DIR", str(tmp_path / "explicit"))
+    assert emotion_history.emotion_history_dir() == tmp_path / "explicit"
+
+
+def test_dir_uses_runtime_root_when_set(monkeypatch, tmp_path):
+    _with_real_dir(monkeypatch)
+    monkeypatch.delenv("AQSP_EMOTION_HISTORY_DIR", raising=False)
+    monkeypatch.setenv("AQSP_RUNTIME_DATA_ROOT", str(tmp_path))
+    assert emotion_history.emotion_history_dir() == tmp_path / "emotion_history"
+
+
+def test_dir_falls_back_to_home_when_no_env(monkeypatch, tmp_path):
+    """🔴 prod API 服务对 /opt/aqsp/data 无写权限且 env 未设时，必须回落 HOME
+    基址而不是 release 目录（否则下次发版快照全孤儿）。"""
+    import pathlib
+
+    _with_real_dir(monkeypatch)
+    monkeypatch.delenv("AQSP_EMOTION_HISTORY_DIR", raising=False)
+    monkeypatch.delenv("AQSP_RUNTIME_DATA_ROOT", raising=False)
+    monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: tmp_path))
+    assert emotion_history.emotion_history_dir() == tmp_path / ".vibe-research" / "emotion_history"
 
 
 # ---------------------------------------------------------------------------

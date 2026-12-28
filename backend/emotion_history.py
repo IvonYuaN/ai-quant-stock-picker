@@ -1,7 +1,16 @@
 """情绪快照库（issue #394）—— append-only、按交易日一行、跨部署持久。
 
-与 ``pit_cache`` 同范式：落 ``runtime_data_root()/emotion_history/YYYY-MM.csv``，
-跨 release/重启持久、多 worker 共享同一份。
+落点解析（``emotion_history_dir()``）：
+
+1. ``AQSP_EMOTION_HISTORY_DIR`` —— 显式覆盖（测试隔离用）；
+2. ``AQSP_RUNTIME_DATA_ROOT`` 已设 ⇒ ``runtime_data_root()/emotion_history``
+   （issue 指定落点；runner cron / 本地 dev / 设了 env 的入口走这条）；
+3. 否则回落 ``~/.vibe-research/emotion_history`` —— 与 ``market.py`` 的
+   market_cache 默认基址同族。**为什么必须回落**：prod API 服务（aqsp-vibe
+   用户）对 ``/opt/aqsp/data`` 无写权限（root-only），若 env 未设而代码直落
+   runtime_data_root()，快照会写进 **release 目录**——下次发版即孤儿，
+   「跨部署持久」的承诺作废（2026-12-28 发版实测踩到）。HOME 基址对服务用户
+   可写且跨 release 存活。
 
 写盘纪律（issue #394 明确要求）：
 
@@ -58,7 +67,7 @@ _ENV_ROOT = "AQSP_EMOTION_HISTORY_DIR"
 
 
 def emotion_history_dir() -> Path:
-    """快照库目录（``runtime_data_root()/emotion_history``）。
+    """快照库目录（解析顺序见模块 docstring）。
 
     🔴 与 ``market.py`` 的 ``_MARKET_CACHE_DIR`` 同一教训：env 为空串时
     ``or`` 链必须显式跳过，否则退化成相对 cwd 的路径。
@@ -66,9 +75,14 @@ def emotion_history_dir() -> Path:
     raw = (os.environ.get(_ENV_ROOT) or "").strip()
     if raw:
         return Path(raw).expanduser()
-    from aqsp.core.runtime import runtime_data_root  # 局部导入，避免模块级循环
+    runtime_root = (os.environ.get("AQSP_RUNTIME_DATA_ROOT") or "").strip()
+    if runtime_root:
+        from aqsp.core.runtime import runtime_data_root  # 局部导入，避免模块级循环
 
-    return runtime_data_root() / "emotion_history"
+        return runtime_data_root() / "emotion_history"
+    # env 未设：回落 HOME 基址（跨 release 持久；prod 服务用户对
+    # /opt/aqsp/data 无写权限，直落 runtime_data_root 会写进 release 目录）。
+    return Path.home() / ".vibe-research" / "emotion_history"
 
 
 def _month_path(trade_date: str) -> Path:
