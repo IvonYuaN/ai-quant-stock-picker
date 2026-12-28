@@ -18,3 +18,16 @@ def _disable_ex_right_guard(monkeypatch):
     import live_risk_service
 
     monkeypatch.setattr(live_risk_service, "EX_RIGHT_GUARD_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_emotion_history(tmp_path, monkeypatch):
+    """#394：``_emotion_assessment`` 成功后会把快照写进 emotion_history。
+
+    不隔离的话，集成用例（test_emotion_model 等）会把测试数据写进
+    **真实数据根**（env 未设时回落仓库根）——测试污染生产目录。
+    专项用例（test_emotion_history）自己的夹具会覆盖本夹具。
+    """
+    import emotion_history
+
+    monkeypatch.setattr(emotion_history, "emotion_history_dir", lambda: tmp_path)
