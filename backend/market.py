@@ -510,6 +510,7 @@ def _emotion_assessment(
         from aqsp.regime.emotion_cycle import (
             EmotionSnapshot,
             assess,
+            derived_metrics,
             theme_shares_from_industries,
         )
 
@@ -556,7 +557,15 @@ def _emotion_assessment(
                 str(p.get("hybk") or "") for p in zt
             ),
         )
-        return {**assess(snapshot).as_dict(), "breadth_contract_version": 1,
+        assessment = assess(snapshot)
+        # 🔴 #394 情绪快照库：评估成功即落盘（幂等 upsert，同 trade_date 覆盖）。
+        # fail-soft：写失败只丢历史行，绝不拖垮情绪接口。
+        import emotion_history
+
+        emotion_history.append_emotion_history(
+            snapshot, assessment, derived_metrics(snapshot)
+        )
+        return {**assessment.as_dict(), "breadth_contract_version": 1,
                 "breadth_evidence": dict(breadth) if breadth else None}
     except Exception:
         return {}
