@@ -184,6 +184,59 @@ def test_max_positions_caps_concurrent_holdings(led, sleeve):
     assert sleeve["positions"][-1]["unfunded_why"] == "仓位已满"
 
 
+def test_locked_codes_blocks_cross_sleeve_duplicate(led):
+    """🔴 2026-12-28（⑥跨sleeve敞口闸）：locked_codes 里的票已被其他 sleeve 持有，
+    本 sleeve 不再重复买入——同一只票被两条 sleeve 同时持有 = 敞口翻倍，不是分散。
+
+    P1/P6 同票同日 8 次就是这个问题：P1 买了 600293，P6 也买 600293，
+    等于同一笔交易押两次。locked_codes 传入后，ingest 必须跳过。
+    """
+    sigs = [{"code": "600293", "name": "三峡新材", "price": 5.0}]
+    # locked_codes 包含 600293 ⇒ 跳过
+    r = pl.ingest(led, "P3", sigs, BUY_DAY, "morning", locked_codes={"600293"})
+
+    assert r["bought"] == []
+    assert r["skipped"] == [{"code": "600293", "why": "跨sleeve已持"}]
+    pos = led["sleeves"]["P3"]["positions"][0]
+    assert pos["funded"] is False
+    assert pos["shares"] == 0
+    assert pos["cost"] == 0.0
+    assert pos["unfunded_why"] == "跨sleeve已持"
+    assert led["sleeves"]["P3"]["cash"] == pytest.approx(led["sleeves"]["P3"]["capital"])
+
+
+def test_locked_codes_none_allows_normal_buy(led, sleeve):
+    """locked_codes=None（默认）时不拦截——向后兼容，已有调用不受影响。"""
+    sigs = [{"code": "600000", "name": "浦发银行", "price": 10.0}]
+    r = pl.ingest(led, "P3", sigs, BUY_DAY, "morning")
+
+    assert len(r["bought"]) == 1
+    assert r["skipped"] == []
+
+
+def test_locked_codes_empty_set_allows_normal_buy(led, sleeve):
+    """locked_codes=空集时不拦截——没有其他 sleeve 持有任何票。"""
+    sigs = [{"code": "600000", "name": "浦发银行", "price": 10.0}]
+    r = pl.ingest(led, "P3", sigs, BUY_DAY, "morning", locked_codes=set())
+
+    assert len(r["bought"]) == 1
+    assert r["skipped"] == []
+
+
+def test_locked_codes_blocks_only_matching_code(led, sleeve):
+    """locked_codes 只拦截命中的那只，其他票正常买——不是全禁。"""
+    sigs = [
+        {"code": "600293", "name": "三峡新材", "price": 5.0},   # 在 locked_codes 里
+        {"code": "600000", "name": "浦发银行", "price": 10.0},   # 不在
+    ]
+    r = pl.ingest(led, "P3", sigs, BUY_DAY, "morning", locked_codes={"600293"})
+
+    assert len(r["bought"]) == 1
+    assert r["bought"][0]["code"] == "600000"
+    assert r["skipped"] == [{"code": "600293", "why": "跨sleeve已持"}]
+    assert len([p for p in sleeve["positions"] if p["funded"]]) == 1
+
+
 # ---------------- 结算 ----------------
 
 def test_settle_respects_t_plus_one(led, sleeve):

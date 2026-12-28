@@ -162,6 +162,20 @@ def ingest(led: dict, sid: str, signals: list[dict], date: str, phase: str,
         if key in s["ingested"]:
             continue
         s["ingested"].append(key)
+        # 🔴 2026-12-28（⑥跨sleeve敞口闸）：locked_codes 里的票已被其他 sleeve
+        # 持有，不再重复买入——同一只票被两条 sleeve 同时持有 = 敞口翻倍，
+        # 不是分散。P1/P6 同票同日 8 次就是这个问题。
+        if locked_codes and sig["code"] in locked_codes:
+            skipped.append({"code": sig["code"], "why": "跨sleeve已持"})
+            s["positions"].append({
+                "code": sig["code"], "name": sig.get("name", ""), "buy_date": date,
+                "phase": phase, "buy_price": round(float(sig.get("price") or 0), 3),
+                "shares": 0, "cost": 0.0, "funded": False, "unfunded_why": "跨sleeve已持",
+                "sealed_entry": bool(sig.get("sealed")),
+                "stop_price": 0.0, "cost_one_way": COST_ONE_WAY,
+                "note": sig.get("note", ""),
+            })
+            continue
         price = float(sig.get("price") or 0)
         if price <= 0:
             continue
