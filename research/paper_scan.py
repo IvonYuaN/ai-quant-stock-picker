@@ -131,6 +131,13 @@ def run_phase(phase: str, date: str | None = None, detection: dict | None = None
             board_quotes = pm.fetch_quotes(sorted(pos_codes))
             pl.pre_settle(led, board_quotes, today)
         hits = detection.get("all_hits", [])
+        # 🔴 2026-12-28（⑥跨sleeve敞口闸）：收集所有 sleeve 已持有的票，
+        # 防止同一只票被多条 sleeve 同时买入（敞口翻倍）。P1/P6 同票同日 8 次。
+        all_held: set[str] = set()
+        for _sid, _s in led["sleeves"].items():
+            for _p in _s.get("positions", []):
+                if _p.get("funded") and str(_p.get("buy_date", "")) < today:
+                    all_held.add(str(_p["code"]))
         for sid, spec in by_phase("board"):
             # 🔴 2026-12-01：`enabled: False` 的 sleeve（P6）不再扫描 —— 已否证
             # 且与 P1 重复（同一笔交易占两个槽位）。
@@ -139,9 +146,13 @@ def run_phase(phase: str, date: str | None = None, detection: dict | None = None
             # 选股口径（全取 / 跳空 top_n）由注册表声明，这里不硬编码策略 id：
             # 新增一个打板 sleeve 只需在 STRATEGIES 里写 `board`/`top_n`，不用改本文件。
             got = board_signals(spec, hits)
-            r = pl.ingest(led, sid, got["signals"], today, "board")
+            r = pl.ingest(led, sid, got["signals"], today, "board", locked_codes=all_held)
             sv = led["sleeves"][sid]
             sv["sealed_codes"] = sorted(set(sv.get("sealed_codes", [])) | set(got["sealed_codes"]))
+            # 更新 all_held：本 sleeve 今天新买入的票，后续 sleeve 不再重复买
+            for _p in sv.get("positions", []):
+                if _p.get("funded") and str(_p.get("buy_date", "")) == today:
+                    all_held.add(str(_p["code"]))
             result["sleeves"][sid] = {"name": spec["name"],
                                       "sealed_n": len(got["sealed_codes"]), **r}
         if not dry:
@@ -172,6 +183,13 @@ def run_phase(phase: str, date: str | None = None, detection: dict | None = None
            "yest": yest_rows, "quotes": quotes}
     # 🔴 2026-12-01（⑥总敞口闸）：盘前结算昨日 t1_open 仓位（用已取到的报价）
     pl.pre_settle(led, quotes, today)
+    # 🔴 2026-12-28（⑥跨sleeve敞口闸）：收集所有 sleeve 已持有的票，
+    # 防止同一只票被多条 sleeve 同时买入（敞口翻倍）。
+    all_held: set[str] = set()
+    for _sid, _s in led["sleeves"].items():
+        for _p in _s.get("positions", []):
+            if _p.get("funded") and str(_p.get("buy_date", "")) < today:
+                all_held.add(str(_p["code"]))
     for sid, spec in members:
         if not spec.get("enabled", True):
             continue
@@ -180,7 +198,12 @@ def run_phase(phase: str, date: str | None = None, detection: dict | None = None
             continue
         sigs = scan(ctx)
         held = _still_held(led["sleeves"][sid], spec, quotes, today)
-        r = pl.ingest(led, sid, sigs, today, phase, locked_codes=held)
+        locked = all_held | held
+        r = pl.ingest(led, sid, sigs, today, phase, locked_codes=locked)
+        # 更新 all_held：本 sleeve 今天新买入的票，后续 sleeve 不再重复买
+        for _p in led["sleeves"][sid].get("positions", []):
+            if _p.get("funded") and str(_p.get("buy_date", "")) == today:
+                all_held.add(str(_p["code"]))
         result["sleeves"][sid] = {"name": spec["name"], **r}
     if not dry:
         pl.save(led)
