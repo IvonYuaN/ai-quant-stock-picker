@@ -1,0 +1,19 @@
+{
+  "window": [
+    "20230905",
+    "20261225"
+  ],
+  "n_freezing_days": 115,
+  "n_signal_samples": 114,
+  "signal_mean_net": -0.0022556245978364036,
+  "signal_mean_excess": 0.00046526733877573804,
+  "bench_mean_net": -0.0026545083613675434,
+  "t_stat": 0.25028083986594174,
+  "alpha": NaN,
+  "beta": NaN,
+  "simple_impl_freeze_def": "zt_count <= 20",
+  "simple_n": 14,
+  "simple_mean_net": 0.006222711695687412,
+  "simple_t": 1.1104972895119816,
+  "verdict": "MISS（绝对收益 ≤ 0，先过绝对）"
+}
